@@ -160,7 +160,7 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         super().__init__(conn)
 
         self.dsp = None
-        self.dspLock = threading.Lock()
+        self.dspLock = threading.RLock()
         self.sdr = None
         self.configSubs = []
         self.bookmarkSub = None
@@ -451,7 +451,10 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             self.sdr.addClient(self)
 
     def handleSdrAvailable(self):
-        self.getDsp().setProperties(self.connectionProperties)
+        dsp = self.getDsp()
+        if dsp is None:
+            return
+        dsp.setProperties(self.connectionProperties)
         self.stack.replaceLayer(0, self.sdr.getProps())
         self.sdr.addSpectrumClient(self)
 
@@ -459,9 +462,11 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         self.write_sdr_error("No SDR Devices available")
 
     def close(self, error: bool = False):
-        if self.sdr is not None:
-            self.sdr.removeClient(self)
-        self.stopDsp()
+        with self.dspLock:
+            self.stopDsp()
+            if self.sdr is not None:
+                self.sdr.removeClient(self)
+                self.sdr = None
         CpuUsageThread.getSharedInstance().remove_client(self)
         ClientRegistry.getSharedInstance().removeClient(self)
         while self.configSubs:
@@ -476,15 +481,15 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             if self.dsp is not None:
                 self.dsp.stop()
                 self.dsp = None
-        if self.sdr is not None:
-            self.sdr.removeSpectrumClient(self)
+            if self.sdr is not None:
+                self.sdr.removeSpectrumClient(self)
 
     def getDsp(self):
         with self.dspLock:
             if self.dsp is None and self.sdr is not None:
                 self.dsp = DspManager(self, self.sdr)
                 self.dsp.setProperties(self.connectionProperties)
-        return self.dsp
+            return self.dsp
 
     def write_spectrum_data(self, data):
         self.mp_send(bytes([0x01]) + data)
