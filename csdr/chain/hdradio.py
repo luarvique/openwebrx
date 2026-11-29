@@ -1,6 +1,6 @@
 from csdr.chain.demodulator import FixedIfSampleRateChain, BaseDemodulatorChain, FixedAudioRateChain, DialFrequencyReceiver, HdStereo, MetaProvider, AudioServiceSelector
 from csdr.module.hdradio import HdRadioModule
-from pycsdr.modules import Convert, Agc, Downmix, Writer, Buffer, Throttle
+from pycsdr.modules import Convert, Agc, Writer, Buffer, Throttle
 from pycsdr.types import Format
 from typing import Optional
 
