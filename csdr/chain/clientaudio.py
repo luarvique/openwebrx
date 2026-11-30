@@ -81,6 +81,16 @@ class ClientAudioChain(Chain):
             else:
                 self.insert(0, self.converter)
 
+    def getOutputFormat(self) -> Format:
+        # if our audio chain happens to be empty,
+        # just return assumed audio output format
+        if not self.empty():
+            return super().getOutputFormat()
+        elif isStereo(self.format):
+            return Format.COMPLEX_SHORT
+        else:
+            return Format.SHORT
+
     def setFormat(self, format: Format) -> None:
         if format == self.format:
             return
