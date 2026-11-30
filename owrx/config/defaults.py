@@ -489,5 +489,7 @@ defaultConfig = PropertyLayer(
     speech_url="",
     speech_squelch=20,
     speech_hang_time=5000,
-    sstv_prefer_scottie_dx=False
+    sstv_prefer_scottie_dx=False,
+    banned_agents="",
+    banned_nets=""
 ).readonly()

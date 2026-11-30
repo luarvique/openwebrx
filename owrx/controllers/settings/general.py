@@ -150,6 +150,22 @@ class GeneralSettingsController(SettingsFormController):
                     + " When enabled, the key has to be added to receiver's URL after the hash"
                     + " sign: http://my.receiver.com/#key=keyvalue.",
                 ),
+                TextInput(
+                    "banned_agents",
+                    "Banned user agents",
+                    infotext="Enter comma-separated list of user agent strings to refuse"
+                    + " connections to. This list may include various robots and third"
+                    + " party apps that abuse your receiver with multiple, persistent"
+                    + " connections.",
+                ),
+                TextInput(
+                    "banned_nets",
+                    "Banned networks",
+                    infotext="Enter comma-separated list of network addresses to refuse"
+                    + " connections to. This list may include origins of various robots"
+                    + " and third party apps that abuse your receiver with multiple,"
+                    + " persistent connections.",
+                ),
             ),
             Section(
                 "Receiver listings",
