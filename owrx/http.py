@@ -112,7 +112,7 @@ class Router(object):
         self.bannedNets = None
         pm = Config().get()
         pm.wireProperty("banned_agents", self._setBannedAgents)
-        pm.wireProperty("banned_nets", self._setbannedNets)
+        pm.wireProperty("banned_nets", self._setBannedNets)
 
         self.routes = [
             StaticRoute("/", IndexController),
@@ -250,20 +250,27 @@ class Router(object):
         else:
             return self.bannedAgents.search(request.headers["User-Agent"])
 
-    def _getIpAddress(self, ip):
-        return ipaddress.ip_address(re.sub("^::ffff:", "", ip))
+    def _getIp(self, ip):
+        try:
+            return ipaddress.ip_address(re.sub("^::ffff:", "", ip))
+        except ValueError:
+            return None
 
     def _networkBanned(self, handler, request):
         if not self.bannedNets:
             return False
         else:
-            ip = self._getIpAddress(handler.address_string())
-            if ip.is_private and "x-forwarded-for" in request.headers:
-                ip = self._getIpAddress(request.headers['x-forwarded-for'].split(',')[0])
-            return any(ip in net for net in self.bannedNets)
+            # check origin of forwarded request
+            if "x-forwarded-for" in request.headers:
+                ip = self._getIp(request.headers['x-forwarded-for'].split(',')[0])
+                if ip and any(ip in net for net in self.bannedNets):
+                    return True
+            # check actual request IP
+            ip = self._getIp(handler.address_string())
+            return ip and any(ip in net for net in self.bannedNets)
 
     def _setBannedAgents(self, banned: Union[str, None]):
-        # clean comma separated list of banned agent strings
+        # clean comma-separated list of banned agent strings
         # and convert it to a regular expression
         if not banned:
             self.bannedAgents = None
@@ -273,8 +280,8 @@ class Router(object):
                 for x in banned.split(",")
             ))
 
-    def _setbannedNets(self, banned: Union[str, None]):
-        # clean comma separated list of banned IP patterns
+    def _setBannedNets(self, banned: Union[str, None]):
+        # clean comma-separated list of banned IP patterns
         # and convert it to a list of networks
         if not banned:
             self.bannedNets = None
@@ -290,7 +297,10 @@ class Router(object):
                         break
                 addr = ".".join("0" if x == "*" else x for x in parts)
                 prefix = 32 - wilds * 8
-                nets.append(ipaddress.ip_network(f"{addr}/{prefix}"))
+                try:
+                    nets.append(ipaddress.ip_network(f"{addr}/{prefix}"))
+                except ValueError:
+                    logger.error(f"Bad banned network '{addr}/{prefix}'")
             self.bannedNets = nets
 
 
