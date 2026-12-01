@@ -1,0 +1,12 @@
+# Do not allow any access by default
+User-agent: *
+Disallow: /
+
+# Allow access to the server logo and status
+Allow: /favicon.ico
+Allow: /status.json
+Allow: /metrics.json
+Allow: /metrics
+
+# Crawl no more than once an hour
+Crawl-delay: 3600

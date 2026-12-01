@@ -14,13 +14,6 @@ Disallow: /imageupload
 Disallow: /ban
 Disallow: /unban
 Disallow: /broadcast
-Disallow: /
-Disallow: /map
-Disallow: /files
-Disallow: /policy
-Disallow: /features
-Disallow: /services
-Disallow: /clients
 """,
             content_type="text/plain",
         )

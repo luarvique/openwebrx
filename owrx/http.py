@@ -127,8 +127,9 @@ class Router(object):
 
         self.routes = [
             StaticRoute("/", IndexController),
-            StaticRoute("/robots.txt", RobotsController),
             StaticRoute("/status.json", StatusController),
+            #StaticRoute("/robots.txt", RobotsController),
+            RegexRoute("^(/robots.txt)$", OwrxAssetsController),
             RegexRoute("^/static/(.+)$", OwrxAssetsController),
             RegexRoute("^/compiled/(.+)$", CompiledAssetsController),
             RegexRoute("^/aprs-symbols/(.+)$", AprsSymbolsController),
