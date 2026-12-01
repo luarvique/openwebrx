@@ -58,13 +58,13 @@ class SessionStorage(object):
 
 class SessionController(WebpageController):
     def loginAction(self):
-        if self.request.local or Config.get()["allow_remote_config"]:
+        if self.request.isLocal() or Config.get()["allow_remote_config"]:
             self.serve_template("login.html", **self.template_variables())
         else:
             self.send_response("access forbidden", code=403)
 
     def processLoginAction(self):
-        if not self.request.local and not Config.get()["allow_remote_config"]:
+        if not self.request.isLocal() and not Config.get()["allow_remote_config"]:
             self.send_response("access forbidden", code=403)
             return
 
@@ -94,7 +94,7 @@ class SessionController(WebpageController):
         self.send_redirect(target)
 
     def logoutAction(self):
-        if not self.request.local and not Config.get()["allow_remote_config"]:
+        if not self.request.isLocal() and not Config.get()["allow_remote_config"]:
             self.send_response("access forbidden", code=403)
             return
         # invalidate the session on the server side

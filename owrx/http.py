@@ -46,8 +46,16 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 
+# strip IPv6 header and parse remaining IPv4 address
+def parseIp(ip):
+    try:
+        return ipaddress.ip_address(re.sub("^::ffff:", "", ip))
+    except ValueError:
+        return None
+
+
 class Request(object):
-    def __init__(self, url, method, headers, local):
+    def __init__(self, url, method, headers, ip):
         parsed_url = urlparse(url)
         self.path = parsed_url.path
         self.query = parse_qs(parsed_url.query)
@@ -55,9 +63,12 @@ class Request(object):
         self.method = method
         self.headers = headers
         self.cookies = SimpleCookie()
-        self.local = local;
+        self.ip = ip;
         if "Cookie" in headers:
             self.cookies.load(headers["Cookie"])
+
+    def isLocal(self):
+        return self.ip and self.ip.is_private
 
     def setMatches(self, matches):
         self.matches = matches
@@ -231,7 +242,7 @@ class Router(object):
         if self._agentBanned(request):
             # this user agent has been banned
             route = None
-        elif self._networkBanned(handler, request):
+        elif self._networkBanned(request):
             # this network has been banned
             route = None
         else:
@@ -250,24 +261,18 @@ class Router(object):
         else:
             return self.bannedAgents.search(request.headers["User-Agent"])
 
-    def _getIp(self, ip):
-        try:
-            return ipaddress.ip_address(re.sub("^::ffff:", "", ip))
-        except ValueError:
-            return None
-
-    def _networkBanned(self, handler, request):
+    def _networkBanned(self, request):
         if not self.bannedNets:
             return False
         else:
             # check origin of forwarded request
             if "x-forwarded-for" in request.headers:
-                ip = self._getIp(request.headers['x-forwarded-for'].split(',')[0])
-                if ip and any(ip in net for net in self.bannedNets):
+                ip = parseIp(request.headers['x-forwarded-for'].split(',')[0])
+                if ip and not ip.is_private and any(ip in net for net in self.bannedNets):
                     return True
-            # check actual request IP
-            ip = self._getIp(handler.address_string())
-            return ip and any(ip in net for net in self.bannedNets)
+            # check actual request IP, always allow local IPs
+            ip = request.ip
+            return ip and not ip.is_private and any(ip in net for net in self.bannedNets)
 
     def _setBannedAgents(self, banned: Union[str, None]):
         # clean comma-separated list of banned agent strings
@@ -320,8 +325,4 @@ class RequestHandler(BaseHTTPRequestHandler):
         Router.getSharedInstance().route(self, self._build_request("DELETE"))
 
     def _build_request(self, method):
-        try:
-            local = ipaddress.ip_address(self.address_string()).is_private
-        except Exception:
-            local = False
-        return Request(self.path, method, self.headers, local)
+        return Request(self.path, method, self.headers, parseIp(self.address_string()))
