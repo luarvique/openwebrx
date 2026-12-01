@@ -22,6 +22,10 @@ class AirspyhfDeviceDescription(SoapyConnectorDeviceDescription):
             Range(256000),
             Range(384000),
             Range(456000),
+            Range(512000),
+            Range(650000),
             Range(768000),
             Range(912000),
+            Range(1024000),
+            Range(1475000),
         ]
