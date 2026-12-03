@@ -12,7 +12,6 @@ class ConnectorSource(SdrSource):
     def __init__(self, id, props):
         self.controlSocket = None
         self.controlPort = getAvailablePort()
-        self.controlLock = threading.Lock()
         super().__init__(id, props)
 
     def getCommandMapper(self):
@@ -35,7 +34,7 @@ class ConnectorSource(SdrSource):
         )
 
     def sendControlMessage(self, changes):
-        with self.controlLock:
+        with self.modificationLock:
             if self.controlSocket:
                 for prop, value in changes.items():
                     if value is PropertyDeleted:
@@ -57,12 +56,12 @@ class ConnectorSource(SdrSource):
 
     def postStart(self):
         self.logger.debug("opening control socket...")
-        with self.controlLock:
+        with self.modificationLock:
             self.controlSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.controlSocket.connect(("localhost", self.controlPort))
 
     def stop(self):
-        with self.controlLock:
+        with self.modificationLock:
             super().stop()
             if self.controlSocket:
                 self.controlSocket.close()

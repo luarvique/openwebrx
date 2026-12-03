@@ -167,9 +167,9 @@ class SdrSource(ABC):
         self.clients = []
         self.spectrumClients = []
         self.spectrumThread = None
-        self.spectrumLock = threading.Lock()
+        self.spectrumLock = threading.RLock()
         self.process = None
-        self.modificationLock = threading.Lock()
+        self.modificationLock = threading.RLock()
         self.state = SdrSourceState.STOPPED
         self.enabled = "enabled" not in props or props["enabled"]
         props.filter("enabled").wire(self._handleEnableChanged)
