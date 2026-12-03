@@ -5,6 +5,7 @@
 - Added user-configurable robots.txt.
 - Opted default OWRX+ install out of all bot scans.
 - Fixed deadlock in connection.py [Luca Marchesano].
+- Fixed deadlock in SdrSource / ConnectorSource.
 - Fixed exception when client audio chain is empty.
 - Now requiring Dablin 1.16 that uses CS16 audio.
 

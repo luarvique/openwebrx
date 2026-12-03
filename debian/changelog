@@ -6,10 +6,11 @@ openwebrx (1.2.133) bullseye jammy; urgency=low
   * Added user-configurable robots.txt.
   * Opted default OWRX+ install out of all bot scans.
   * Fixed deadlock in connection.py [Luca Marchesano].
+  * Fixed deadlock in SdrSource / ConnectorSource.
   * Fixed exception when client audio chain is empty.
   * Now requiring Dablin 1.16 that uses CS16 audio.
 
- -- Marat Fayzullin <luarvique@gmail.com>  Fri, 4 Dec 2026 16:12:00 +0000
+ -- Marat Fayzullin <luarvique@gmail.com>  Thu, 3 Dec 2026 16:12:00 +0000
 
 openwebrx (1.2.132) bullseye jammy; urgency=low
 
