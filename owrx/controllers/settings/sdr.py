@@ -240,6 +240,8 @@ class SdrDeviceController(SdrFormControllerWithModal):
     def getSections(self):
         try:
             description = SdrDeviceDescription.getByType(self.device["type"])
+            if self.device["type"] == "soapy_remote":
+                description.setDeviceConfig(self.device)
             return [description.getDeviceSection()]
         except SdrDeviceDescriptionMissing:
             # TODO provide a generic interface that allows to switch the type
@@ -380,6 +382,8 @@ class SdrProfileController(SdrFormControllerWithModal):
     def getSections(self):
         try:
             description = SdrDeviceDescription.getByType(self.device["type"])
+            if self.device["type"] == "soapy_remote":
+                description.setDeviceConfig(self.device)
             return [description.getProfileSection()]
         except SdrDeviceDescriptionMissing:
             # TODO provide a generic interface that allows to switch the type
@@ -498,4 +502,3 @@ class NewProfileController(SdrProfileController):
     def render_remove_button(self):
         # new profile doesn't have a remove button
         return ""
-
