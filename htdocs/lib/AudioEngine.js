@@ -119,11 +119,15 @@ AudioEngine.prototype._start = function() {
                         buffersize: json.buffersize
                     });
                 }
+                if (typeof(json.underrunBlocks) !== 'undefined') {
+                    me.underrunBlocks = json.underrunBlocks;
+                }
                 if (typeof(json.samplesProcessed) !== 'undefined') {
                     me.audioSamples.add(json.samplesProcessed);
                 }
             });
             me.audioNode.port.start();
+            me.startDspWorker();
             runCallbacks('AudioWorklet');
         });
     } else {
@@ -290,35 +294,84 @@ AudioEngine.prototype.getSampleRate = function() {
     return this.audioContext.sampleRate;
 };
 
-AudioEngine.prototype.processAudio = function(data, resampler, recorder, stereo = false) {
-    // audio must be initialized
-    if (!this.audioNode) return;
+AudioEngine.prototype.startDspWorker = function() {
+    if (typeof Worker === 'undefined' || typeof MessageChannel === 'undefined') return;
 
-    // allocate space
-    this.audioBytes.add(data.byteLength);
-    var buffer;
+    var worker;
+    try {
+        worker = new Worker('static/lib/AudioDspWorker.js');
+        var channel = new MessageChannel();
+        var fallback = () => {
+            if (this.dspWorker !== worker) return;
+            this.dspWorkerReady = false;
+            this.dspWorker = null;
+            worker.terminate();
+            this.audioNode.port.postMessage({cmd: 'detachDsp'});
+            this.audioCodec.reset();
+            this.finishRecording();
+        };
+        worker.addEventListener('error', fallback);
+        worker.addEventListener('messageerror', fallback);
+        worker.addEventListener('message', ({data}) => {
+            if (this.dspWorker !== worker) return;
+            if (data.type === 'ready') {
+                this.audioNode.port.postMessage({cmd: 'attachDsp', port: channel.port1}, [channel.port1]);
+                this.dspWorkerReady = true;
+            } else if (data.type === 'record') {
+                (data.hd ? this.hdRecorder : this.recorder).record(data.samples);
+            } else if (data.type === 'recordingFinished') {
+                this.finishRecording();
+            }
+        });
+        this.dspWorker = worker;
+        worker.postMessage({
+            type: 'init', port: channel.port2,
+            factor: this.resamplingFactor, hdFactor: this.hdResamplingFactor
+        }, [channel.port2]);
+    } catch (error) {
+        if (worker) worker.terminate();
+        this.dspWorker = null;
+    }
+};
 
-    if (this.compression === "adpcm") {
+function decodeAudioPacket(data, compression, stereo, codec) {
+
+    if (compression === "adpcm") {
         // decompress
         data = new Uint8Array(data);
         if (stereo) {
-            buffer = this.audioCodec.decodeStereoWithSync(data);
+            return codec.decodeStereoWithSync(data);
         } else {
-            buffer = [ this.audioCodec.decodeWithSync(data) ];
+            return [ codec.decodeWithSync(data) ];
         }
     } else {
         if (stereo) {
             // deinterleave 16bit stereo
             data = new Int16Array(data);
-            buffer = [
+            return [
                 data.filter((x, i) => { return !(i&1); }),
                 data.filter((x, i) => { return (i&1); })
             ];
         } else {
             // assume mono 16bit audio
-            buffer = [ new Int16Array(data) ];
+            return [ new Int16Array(data) ];
         }
     }
+}
+
+AudioEngine.prototype.processAudio = function(data, hd = false, stereo = false) {
+    if (!this.audioNode) return;
+    this.audioBytes.add(data.byteLength);
+    if (this.dspWorkerReady) {
+        this.dspWorker.postMessage({
+            type: 'audio', data, hd, stereo, compression: this.compression, record: this.recording
+        }, [data]);
+        return;
+    }
+
+    var resampler = hd ? this.hdResampler : this.resampler;
+    var recorder = hd ? this.hdRecorder : this.recorder;
+    var buffer = decodeAudioPacket(data, this.compression, stereo, this.audioCodec);
 
     // record to MP3
     if (this.recording) recorder.record(buffer);
@@ -336,17 +389,17 @@ AudioEngine.prototype.processAudio = function(data, resampler, recorder, stereo 
 }
 
 AudioEngine.prototype.pushAudio = function(data) {
-    this.processAudio(data, this.resampler, this.recorder);
+    this.processAudio(data);
     this.lastHd = false;
 };
 
 AudioEngine.prototype.pushHdAudio = function(data) {
-    this.processAudio(data, this.hdResampler, this.hdRecorder);
+    this.processAudio(data, true);
     this.lastHd = true;
 }
 
 AudioEngine.prototype.pushHdStereo = function(data) {
-    this.processAudio(data, this.hdResampler, this.hdRecorder, true);
+    this.processAudio(data, true, true);
     this.lastHd = true;
 }
 
@@ -365,7 +418,7 @@ AudioEngine.prototype.getBuffersize = function() {
 };
 
 AudioEngine.prototype.startRecording = function() {
-    if (!this.recording) {
+    if (!this.recording && !this.pendingRecording) {
         var date = new Date(Date.now()).toISOString().slice(2,19)
             .replaceAll('-','').replaceAll(':','').replaceAll('T','-');
         var freq = Math.round(UI.getFrequency() / 1000);
@@ -375,20 +428,24 @@ AudioEngine.prototype.startRecording = function() {
 };
 
 AudioEngine.prototype.stopRecording = function() {
-    if (this.recording) {
-        this.recording = false;
-
-        // Save last updated recording
-        if (this.lastHd) {
-            this.hdRecorder.saveRecording(this.mp3fileName);
-        } else {
-            this.recorder.saveRecording(this.mp3fileName);
-        }
-
-        // Clear and stop all recorders
-        this.hdRecorder.stopRecording();
-        this.recorder.stopRecording();
+    if (!this.recording) return;
+    this.recording = false;
+    this.pendingRecording = {hd: this.lastHd, filename: this.mp3fileName};
+    if (this.dspWorkerReady) {
+        // The worker acknowledges after returning all preceding recording blocks.
+        this.dspWorker.postMessage({type: 'finishRecording'});
+    } else {
+        this.finishRecording();
     }
+};
+
+AudioEngine.prototype.finishRecording = function() {
+    if (!this.pendingRecording) return;
+    var recording = this.pendingRecording;
+    this.pendingRecording = null;
+    (recording.hd ? this.hdRecorder : this.recorder).saveRecording(recording.filename);
+    this.hdRecorder.stopRecording();
+    this.recorder.stopRecording();
 };
 
 function AudioRecorder(sampleRate, kbps, channels = 1) {
