@@ -1,5 +1,7 @@
+from math import ceil
 from csdr.chain import Chain
-from pycsdr.modules import Fft, LogPower, LogAveragePower, FftSwap, FftAdpcm
+from csdr.chain.selector import Decimator
+from pycsdr.modules import Fft, LogPower, LogAveragePower, FftSwap, FftAdpcm, Shift
 
 
 class FftAverager(Chain):
@@ -94,3 +96,15 @@ class FftChain(Chain):
             self.compressFftAdpcm = None
             # should always be at that position (right?)
             self.remove(3)
+
+
+class WindowFftChain(Chain):
+    def __init__(self, samp_rate, center_freq, start, end, fft_size, fft_v_overlap_factor, fft_fps, fft_compression):
+        width = end - start
+        # Keep the requested window away from the decimator's filter edges.
+        rate = min(samp_rate, ceil(max(width * 1.25, samp_rate / 1024, fft_fps)))
+        middle = (start + end) / 2
+        middle = max(center_freq - (samp_rate - rate) / 2, min(middle, center_freq + (samp_rate - rate) / 2))
+        self.bounds = (middle - rate / 2, middle + rate / 2)
+        fft = FftChain(rate, fft_size, fft_v_overlap_factor, fft_fps, fft_compression)
+        super().__init__([Shift((center_freq - middle) / samp_rate), Decimator(samp_rate, rate), fft])

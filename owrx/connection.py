@@ -1,5 +1,6 @@
 from owrx.details import ReceiverDetails
 from owrx.dsp import DspManager
+from owrx.fft import WindowSpectrum
 from owrx.cpu import CpuUsageThread
 from owrx.sdr import SdrService
 from owrx.source import SdrSourceState, SdrClientClass, SdrSourceEventClient
@@ -141,6 +142,9 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         "waterfall_auto_levels",
         "waterfall_auto_min_range",
         "fft_size",
+        "waterfall_window_fft",
+        "fft_fps",
+        "fft_voverlap_factor",
         "audio_compression",
         "fft_compression",
         "max_clients",
@@ -162,6 +166,10 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
         self.dsp = None
         self.dspLock = threading.RLock()
         self.sdr = None
+        self.windowSpectrum = None
+        self.windowSequence = -1
+        self.windowReady = False
+        self.sharedSpectrum = False
         self.configSubs = []
         self.bookmarkSub = None
         self.connectionProperties = {}
@@ -222,6 +230,8 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                 config["start_offset_freq"] = configProps["start_freq"] - configProps["center_freq"]
             if (changes is None or "profile_id" in changes) and self.sdr is not None:
                 config["sdr_id"] = self.sdr.getId()
+            if config.keys() & {"center_freq", "samp_rate", "sdr_id", "profile_id"}:
+                self.resetWindowSpectrum()
             self.write_config(config)
 
         def sendBookmarks(*args):
@@ -282,7 +292,10 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             if "waterfall_scheme" in changes or "waterfall_colors" in changes:
                 scheme = WaterfallOptions(globalConfig["waterfall_scheme"]).instantiate()
                 changes["waterfall_colors"] = scheme.getColors()
-            self.write_config(changes)
+            with self.dspLock:
+                if changes.keys() & {"waterfall_window_fft", "fft_size", "fft_compression", "fft_fps", "fft_voverlap_factor"}:
+                    self.resetWindowSpectrum(disable=not globalConfig["waterfall_window_fft"])
+                self.write_config(changes)
 
         globalConfig = Config.get().filter(*OpenWebRxReceiverClient.global_config_keys)
         self.configSubs.append(globalConfig.wire(writeConfig))
@@ -291,8 +304,13 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
     def onStateChange(self, state: SdrSourceState):
         if state is SdrSourceState.RUNNING:
             self.handleSdrAvailable()
+        elif state is SdrSourceState.STOPPING:
+            with self.dspLock:
+                self.stopWindowSpectrum()
+                self.write_config({"window_fft_source_ready": False})
 
     def onFail(self):
+        self.resetWindowSpectrum()
         logger.warning('SDR device "%s" has failed, selecting new device', self.sdr.getName())
         self.write_log_message('SDR device "{0}" has failed, selecting new device'.format(self.sdr.getName()))
         self.setSdr()
@@ -339,6 +357,9 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                         if "params" in message:
                             params = message["params"]
                             dsp.setProperties(params)
+
+                elif message["type"] == "spectrumcontrol":
+                    self.setWindowSpectrum(message.get("params"))
 
                 elif message["type"] == "setsdr":
                     if "params" in message and "sdr" in message["params"]:
@@ -428,6 +449,8 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             return
 
         self.stopDsp()
+        if self.sdr is not None:
+            self.write_config({"window_fft_source_ready": False})
         self.stack.removeLayerByPriority(0)
 
         if self.sdr is not None:
@@ -456,7 +479,8 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             return
         dsp.setProperties(self.connectionProperties)
         self.stack.replaceLayer(0, self.sdr.getProps())
-        self.sdr.addSpectrumClient(self)
+        self.setSharedSpectrum(True)
+        self.write_config({"window_fft_source_ready": True})
 
     def handleNoSdrsAvailable(self):
         self.write_sdr_error("No SDR Devices available")
@@ -481,8 +505,8 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
             if self.dsp is not None:
                 self.dsp.stop()
                 self.dsp = None
-            if self.sdr is not None:
-                self.sdr.removeSpectrumClient(self)
+            self.stopWindowSpectrum()
+            self.setSharedSpectrum(False)
 
     def getDsp(self):
         with self.dspLock:
@@ -491,8 +515,96 @@ class OpenWebRxReceiverClient(OpenWebRxClient, SdrSourceEventClient):
                 self.dsp.setProperties(self.connectionProperties)
             return self.dsp
 
-    def write_spectrum_data(self, data):
-        self.mp_send(bytes([0x01]) + data)
+    def setSharedSpectrum(self, enabled):
+        if self.sdr is None or self.sharedSpectrum == enabled:
+            return
+        self.sharedSpectrum = enabled
+        if enabled:
+            self.sdr.addSpectrumClient(self)
+        else:
+            self.sdr.removeSpectrumClient(self)
+
+    def stopWindowSpectrum(self):
+        spectrum, self.windowSpectrum = self.windowSpectrum, None
+        self.windowReady = False
+        if spectrum is not None:
+            spectrum.stop()
+
+    def resetWindowSpectrum(self, disable=False):
+        with self.dspLock:
+            self.stopWindowSpectrum()
+            if disable:
+                self.windowSequence = -1
+            if self.sdr is not None and self.sdr.isAvailable() and self.dsp is not None:
+                self.setSharedSpectrum(True)
+
+    def getSpectrumBounds(self):
+        props = self.sdr.getProps()
+        half_rate = props["samp_rate"] / 2
+        return props["center_freq"] - half_rate, props["center_freq"] + half_rate
+
+    def setWindowSpectrum(self, params):
+        config = Config.get()
+        if not isinstance(params, dict):
+            return
+        sequence = params.get("sequence")
+        start, end = params.get("window_start"), params.get("window_end")
+        if type(sequence) is not int or not 0 <= sequence <= 0xffffffff:
+            return
+        if any(type(value) not in (int, float) or not -1e12 <= value <= 1e12 for value in (start, end)):
+            return
+
+        with self.dspLock:
+            if (not config["waterfall_window_fft"] or self.sdr is None
+                    or not self.sdr.isAvailable() or sequence <= self.windowSequence):
+                return
+            low, high = self.getSpectrumBounds()
+            if not low <= start < end <= high or end - start < 1:
+                return
+            self.stopWindowSpectrum()
+            self.windowSequence = sequence
+            if (start, end) == (low, high) or (end - start) * 1.25 >= high - low:
+                self.setSharedSpectrum(True)
+                return
+
+            def write(data):
+                with self.dspLock:
+                    if self.windowSpectrum is not spectrum:
+                        return
+                    if not self.windowReady:
+                        self.windowReady = True
+                        self.setSharedSpectrum(False)
+                    self.write_window_spectrum(sequence, spectrum.bounds, data)
+
+            def finished():
+                with self.dspLock:
+                    if self.windowSpectrum is spectrum:
+                        self.resetWindowSpectrum()
+
+            try:
+                spectrum = WindowSpectrum(self.sdr, start, end, config)
+                self.windowSpectrum = spectrum
+                spectrum.start(write, finished)
+            except Exception:
+                logger.exception("Could not start window FFT")
+                self.resetWindowSpectrum()
+
+    def write_window_spectrum(self, sequence, bounds, data):
+        self.mp_send(struct.pack("<BIdd", 0x05, sequence, *bounds) + data)
+
+    def write_spectrum_data(self, source, data):
+        # Dropping a frame during reconfiguration avoids waiting on a source stopping its FFT.
+        if not self.dspLock.acquire(blocking=False):
+            return
+        try:
+            if not self.sharedSpectrum or self.sdr is not source:
+                return
+            if self.windowSequence >= 0:
+                self.write_window_spectrum(self.windowSequence, self.getSpectrumBounds(), data)
+            else:
+                self.mp_send(bytes([0x01]) + data)
+        finally:
+            self.dspLock.release()
 
     def write_dsp_data(self, data):
         self.send(bytes([0x02]) + data)

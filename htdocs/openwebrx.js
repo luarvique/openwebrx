@@ -94,11 +94,15 @@ function tuneBySquelch(dir) {
 
     // Start from the current offset within the waterfall
     var f = UI.getOffsetFrequency();
+    var has_bounds = typeof(wf_data.start) === 'number' && typeof(wf_data.end) === 'number' && wf_data.end > wf_data.start;
+    var span = has_bounds ? (wf_data.end - wf_data.start) : bandwidth;
+    if (!(span > 0)) return;
 
     // Scan up or down the waterfall
     dir = tuning_step * (dir>=0? 1 : -1);
     for(f += dir ; ; f += dir) {
-        var i = Math.round(wf_data.length * (f / bandwidth + 0.5));
+        var pos = has_bounds ? (center_freq + f - wf_data.start) / span : (f / bandwidth + 0.5);
+        var i = Math.round(wf_data.length * pos);
         if (i < 0 || i >= wf_data.length) {
             break;
         } else if (wf_data[i] >= squelch) {
@@ -108,9 +112,11 @@ function tuneBySquelch(dir) {
     }
 }
 
-function monitorLevels(data) {
-    if (wf_data == null || wf_data.length != data.length) {
-        wf_data = data;
+function monitorLevels(data, start, end) {
+    if (wf_data == null || wf_data.length != data.length || wf_data.start !== start || wf_data.end !== end) {
+        wf_data = new Float32Array(data);
+        wf_data.start = start;
+        wf_data.end = end;
     } else {
         for (var j = 0 ; j < data.length ; j++) {
             if (data[j] >= wf_data[j]) {
@@ -322,22 +328,24 @@ function scale_canvas_mousewheel(evt) {
 }
 
 function scale_px_from_freq(f, range) {
-    return Math.round(((f - range.start) / range.bw) * waterfallWidth());
+    return Math.round(((f - range.start) / range.bw) * range.width);
 }
 
 function get_visible_freq_range() {
     if (!bandwidth) return false;
+    var width = waterfallWidth();
+    var canvas_width = width * zoom_levels[zoom_level];
     var fcalc = function (x) {
-        var canvasWidth = waterfallWidth() * zoom_levels[zoom_level];
-        return Math.round(((-zoom_offset_px + x) / canvasWidth) * bandwidth) + (center_freq - bandwidth / 2);
+        return Math.round(((-zoom_offset_px + x) / canvas_width) * bandwidth) + (center_freq - bandwidth / 2);
     };
     var out = {
         start: fcalc(0),
-        center: fcalc(waterfallWidth() / 2),
-        end: fcalc(waterfallWidth()),
+        center: fcalc(width / 2),
+        end: fcalc(width),
+        width: width,
     }
     out.bw = out.end - out.start;
-    out.hps = out.bw / waterfallWidth();
+    out.hps = out.bw / width;
     return out;
 }
 
@@ -539,9 +547,9 @@ var canvas_drag_min_delta = 1;
 var canvas_mouse_down = false;
 var canvas_mouse2_down = 0;
 var canvas_drag_last_x;
-var canvas_drag_last_y;
+var canvas_drag_pending_x;
+var canvas_drag_frame = null;
 var canvas_drag_start_x;
-var canvas_drag_start_y;
 
 var touch_id1 = -1;
 var touch_id2 = -1;
@@ -689,7 +697,7 @@ function canvas_mousedown(evt) {
         canvas_mouse_down = true;
         canvas_drag = false;
         canvas_drag_last_x = canvas_drag_start_x = evt.pageX;
-        canvas_drag_last_y = canvas_drag_start_y = evt.pageY;
+        canvas_drag_pending_x = evt.pageX;
     }
 
     evt.preventDefault(); //don't show text selection mouse pointer
@@ -707,24 +715,31 @@ function canvas_mousemove(evt) {
             canvas_container.style.cursor = "move";
         }
         if (canvas_drag) {
-            var deltaX = canvas_drag_last_x - evt.pageX;
-            var dpx = range.hps * deltaX;
-
-            if (
-                !(zoom_center_rel + dpx > (bandwidth / 2 - waterfallWidth() * (1 - zoom_center_where) * range.hps)) &&
-                !(zoom_center_rel + dpx < -bandwidth / 2 + waterfallWidth() * zoom_center_where * range.hps)
-            ) {
-                zoom_center_rel += dpx;
+            canvas_drag_pending_x = evt.pageX;
+            if (canvas_drag_frame === null) {
+                canvas_drag_frame = requestAnimationFrame(apply_canvas_drag);
             }
-            resize_canvases(false);
-            mkscale();
-            bandplan.draw();
-            bookmarks.position();
-
-            canvas_drag_last_x = evt.pageX;
-            canvas_drag_last_y = evt.pageY;
         }
     }
+}
+
+function apply_canvas_drag() {
+    canvas_drag_frame = null;
+    var delta_x = canvas_drag_last_x - canvas_drag_pending_x;
+    canvas_drag_last_x = canvas_drag_pending_x;
+    if (!delta_x || !range || !bandwidth || zoom_level === 0) return;
+
+    var visible_width = bandwidth / zoom_levels[zoom_level];
+    var minimum = -bandwidth / 2 + zoom_center_where * visible_width;
+    var maximum = bandwidth / 2 - (1 - zoom_center_where) * visible_width;
+    var next = Math.max(minimum, Math.min(maximum, zoom_center_rel + range.hps * delta_x));
+    if (next === zoom_center_rel) return;
+
+    zoom_center_rel = next;
+    resize_canvases(true);
+    mkscale();
+    bandplan.draw();
+    bookmarks.position();
 }
 
 function canvas_container_mouseleave() {
@@ -742,6 +757,7 @@ function canvas_mouseup(evt) {
             UI.setFrequency(UI.getFrequency(get_relative_x(evt)));
             UI.toggleScanner(false);
         } else {
+            canvas_drag_pending_x = evt.pageX;
             canvas_end_drag();
         }
 
@@ -750,24 +766,25 @@ function canvas_mouseup(evt) {
 }
 
 function canvas_end_drag() {
+    if (canvas_drag_frame !== null) {
+        cancelAnimationFrame(canvas_drag_frame);
+        apply_canvas_drag();
+    } else if (canvas_mouse_down && canvas_drag) {
+        apply_canvas_drag();
+    }
     canvas_container.style.cursor = "crosshair";
     canvas_mouse_down = false;
 }
 
-function zoom_center_where_calc(screenposX) {
-    return screenposX / waterfallWidth();
+function zoom_center_where_calc(client_x) {
+    var viewport_left = canvas_container.getBoundingClientRect().left - zoom_offset_px;
+    return (client_x - viewport_left) / waterfallWidth();
 }
 
 function get_relative_x(evt) {
-    var relativeX = evt.offsetX || evt.layerX;
-
-    if ($(evt.target).closest(canvas_container).length) return relativeX;
-
-    // Compensate for the frequency scale, as it is not resized by the browser.
-    var relatives = $(evt.target).closest('#openwebrx-frequency-container');
-    if (relatives.length) relativeX = evt.pageX - relatives[0].offsetLeft;
-
-    return relativeX - zoom_offset_px;
+    // Every pointer target maps to the full SDR canvas, including inset FFT canvases.
+    var bounds = canvas_container.getBoundingClientRect();
+    return (evt.clientX - bounds.left) * canvas_container.clientWidth / bounds.width;
 }
 
 function canvas_mousewheel(evt) {
@@ -782,7 +799,7 @@ function canvas_mousewheel(evt) {
         !UI.getWheelSwap() : UI.getWheelSwap();
 
     if (zoom_me) {
-        zoom_step(dir, get_relative_x(evt), zoom_center_where_calc(evt.pageX));
+        zoom_step(dir, get_relative_x(evt), zoom_center_where_calc(evt.clientX));
     } else {
         tuneBySteps(dir? -1:1);
     }
@@ -810,7 +827,10 @@ var smeter_level = 0;
 function mkzoomlevels() {
     zoom_levels = [1];
     var maxc = get_zoom_coeff_from_hps(zoom_max_level_hps);
-    if (maxc < 1) return;
+    if (maxc < 1) {
+        zoom_level = 0;
+        return;
+    }
     // logarithmic interpolation
     var zoom_ratio = Math.pow(maxc, 1 / zoom_levels_count);
     for (var i = 1; i < zoom_levels_count; i++)
@@ -887,6 +907,18 @@ function on_ws_recv(evt) {
                 switch (json.type) {
                     case "config":
                         var config = json['value'];
+                        if ('window_fft_source_ready' in config) {
+                            Waterfall.setWindowSpectrumSourceReady(config.window_fft_source_ready);
+                            break;
+                        }
+                        var window_spectrum_was_enabled = Waterfall.windowSpectrumEnabled;
+                        Waterfall.setWindowSpectrumEnabled(false);
+
+                        var reset_spectrum = ['waterfall_window_fft', 'sdr_id', 'profile_id', 'samp_rate',
+                            'center_freq', 'fft_size', 'fft_compression', 'fft_fps', 'fft_voverlap_factor'].some(function (key) {
+                            return key in config;
+                        });
+                        if (reset_spectrum) Waterfall.resetWindowSpectrum();
 
                         // Configure waterfall min/max levels, etc
                         Waterfall.configure(config);
@@ -939,8 +971,13 @@ function on_ws_recv(evt) {
 
                         var demodulatorPanel = UI.getDemodulatorPanel();
 
-                        demodulatorPanel.setCenterFrequency(center_freq);
                         demodulatorPanel.setInitialParams(initial_demodulator_params);
+                        if (Number.isFinite(center_freq) && bandwidth &&
+                            ['center_freq', 'samp_rate', 'sdr_id', 'profile_id'].some(function (key) {
+                                return key in config;
+                            })) {
+                            demodulatorPanel.setCenterFrequency(center_freq);
+                        }
 
                         if ('squelch_auto_margin' in config)
                             demodulatorPanel.setSquelchMargin(config['squelch_auto_margin']);
@@ -948,6 +985,9 @@ function on_ws_recv(evt) {
                         bookmarks.loadLocalBookmarks();
 
                         if ('sdr_id' in config || 'profile_id' in config) {
+                            var profile_changed =
+                                ('sdr_id' in config && config.sdr_id !== currentprofile.sdr_id) ||
+                                ('profile_id' in config && config.profile_id !== currentprofile.profile_id);
                             currentprofile['sdr_id'] = config['sdr_id'] || currentprofile['sdr_id'];
                             currentprofile['profile_id'] = config['profile_id'] || currentprofile['profile_id'];
                             $('#openwebrx-sdr-profiles-listbox').val(currentprofile.toString());
@@ -955,7 +995,7 @@ function on_ws_recv(evt) {
                             UI.toggleScanner(false);
                             tuning_step_reset();
                             waterfall_clear();
-                            zoom_set(0);
+                            if (profile_changed) zoom_set(0);
                         }
 
                         if ('sdr_id' in config || 'profile_id' in config || 'waterfall_levels' in config) {
@@ -1011,6 +1051,10 @@ function on_ws_recv(evt) {
 
                         // Initialize keyboard shortcuts
                         Shortcuts.init(document.body);
+
+                        Waterfall.setWindowSpectrumEnabled('waterfall_window_fft' in config ?
+                            config.waterfall_window_fft : window_spectrum_was_enabled);
+                        Waterfall.scheduleWindowSpectrum();
 
                         break;
                     case "secondary_config":
@@ -1152,23 +1196,11 @@ function on_ws_recv(evt) {
         switch (type) {
             case 1:
                 // FFT data
-                if (fft_compression === "none") {
-                    waterfall_f32 = new Float32Array(data);
-                } else if (fft_compression === "adpcm") {
-                    fft_codec.reset();
-
-                    waterfall_i16 = fft_codec.decode(new Uint8Array(data));
-                    waterfall_f32 = new Float32Array(waterfall_i16.length - COMPRESS_FFT_PAD_N);
-                    for (i = 0; i < waterfall_i16.length; i++) waterfall_f32[i] = waterfall_i16[i + COMPRESS_FFT_PAD_N] / 100;
-                }
-                // Feed waterfall display with data
-                waterfall_add(waterfall_f32);
-                // Feed spectrum display with data
-                spectrum.update(waterfall_f32);
-                // Feed scanner with data
-                scanner.update(waterfall_f32);
-                // Monitor waterfall levels for squelch-based tuning
-                monitorLevels(waterfall_f32);
+                Waterfall.updateSharedSpectrum(data);
+                break;
+            case 5:
+                // windowed FFT data
+                Waterfall.updateWindowSpectrum(data);
                 break;
             case 2:
                 // audio data
@@ -1202,6 +1234,9 @@ function on_ws_recv(evt) {
 }
 
 function on_ws_opened() {
+    center_freq = undefined;
+    bandwidth = undefined;
+    Waterfall.resetWindowSpectrum(true);
     $('#openwebrx-error-overlay').hide();
     ws.send("SERVER DE CLIENT client=openwebrx.js type=receiver");
     divlog("WebSocket opened to " + ws.url);
@@ -1264,6 +1299,7 @@ function onAudioStart(apiType){
 var reconnect_timeout = false;
 
 function on_ws_closed() {
+    Waterfall.resetWindowSpectrum(true);
     var demodulatorPanel = UI.getDemodulatorPanel();
     demodulatorPanel.stopDemodulator();
     demodulatorPanel.resetInitialParams();
@@ -1286,19 +1322,8 @@ function on_ws_error() {
 var ws;
 
 function open_websocket() {
-    var protocol = window.location.protocol.match(/https/) ? 'wss' : 'ws';
-
-    var href = window.location.href;
-    var index = href.lastIndexOf('/');
-    if (index > 0) {
-        href = href.substr(0, index + 1);
-    }
-    href = href.split("://")[1];
-    href = protocol + "://" + href;
-    if (!href.endsWith('/')) {
-        href += '/';
-    }
-    var ws_url = href + "ws/";
+    var ws_url = new URL("ws/", window.location.href);
+    ws_url.protocol = ws_url.protocol === "https:" ? "wss:" : "ws:";
 
     if (!("WebSocket" in window))
         divlog("Your browser does not support WebSocket, which is required for WebRX to run. Please upgrade to a HTML5 compatible browser.");
@@ -1321,21 +1346,41 @@ var canvas_default_height = 200;
 var canvas_container;
 var canvas_actual_line = -1;
 
+function finish_waterfall_canvas() {
+    if (canvas_actual_line <= 0) return;
+
+    var canvas = canvas_context.canvas;
+    var filled = canvas.height - canvas_actual_line;
+    // Release unused rows when a window changes before the canvas fills.
+    var image = canvas_context.getImageData(0, canvas_actual_line, canvas.width, filled);
+    canvas.openwebrx_top += canvas_actual_line;
+    canvas.height = filled;
+    canvas_context.putImageData(image, 0, 0);
+    canvas_actual_line = -1;
+}
+
+function position_waterfall_canvas(canvas, origin, ratio, has_older_segment) {
+    // Overlap the older segment by one device pixel so independent rasterization
+    // cannot expose the background at their shared edge.
+    var top = Math.round((origin + canvas.openwebrx_top) * ratio);
+    var bottom = Math.round((origin + canvas.openwebrx_top + canvas.height) * ratio);
+    if (has_older_segment) bottom++;
+    canvas.style.transform = 'translateY(' + (top / ratio - origin) + 'px)';
+    canvas.style.height = ((bottom - top) / ratio) + 'px';
+}
+
 function add_canvas() {
     var new_canvas = document.createElement("canvas");
-    new_canvas.width = fft_size;
+    new_canvas.width = Waterfall.frame.bins;
+    var source_start = center_freq - bandwidth / 2;
+    new_canvas.style.left = (100 * (Waterfall.frame.start - source_start) / bandwidth) + '%';
+    new_canvas.style.width = (100 * (Waterfall.frame.end - Waterfall.frame.start) / bandwidth) + '%';
     new_canvas.height = canvas_default_height;
     canvas_actual_line = canvas_default_height;
     new_canvas.openwebrx_top = -canvas_default_height;
-    new_canvas.style.transform = 'translate(0, ' + new_canvas.openwebrx_top.toString() + 'px)';
-    canvas_context = new_canvas.getContext("2d");
+    canvas_context = new_canvas.getContext("2d", {willReadFrequently: true});
     canvas_container.appendChild(new_canvas);
     canvases.push(new_canvas);
-    while (canvas_container && canvas_container.clientHeight + canvas_default_height * 2 < canvases.length * canvas_default_height) {
-        var c = canvases.shift();
-        if (!c) break;
-        canvas_container.removeChild(c);
-    }
 }
 
 
@@ -1354,8 +1399,15 @@ function init_canvas_container() {
 }
 
 function shift_canvases() {
-    canvases.forEach(function (p) {
-        p.style.transform = 'translate(0, ' + (p.openwebrx_top++).toString() + 'px)';
+    var height = canvas_container.clientHeight;
+    while (canvases.length > 1 && canvases[0].openwebrx_top + 1 >= height) {
+        canvas_container.removeChild(canvases.shift());
+    }
+    var origin = canvas_container.getBoundingClientRect().top;
+    var ratio = window.devicePixelRatio || 1;
+    canvases.forEach(function (canvas, index) {
+        canvas.openwebrx_top++;
+        position_waterfall_canvas(canvas, origin, ratio, index > 0);
     });
 }
 
@@ -1367,22 +1419,23 @@ function resize_canvases(zoom) {
         width: waterfallWidth() * zoom_levels[zoom_level] + 'px',
         left: zoom_offset_px + "px"
     });
+    Waterfall.scheduleWindowSpectrum();
 }
 
 function waterfall_init() {
-    init_canvas_container();
+    if (!canvas_container) init_canvas_container();
     resize_canvases();
     scale_setup();
     mkzoomlevels();
     waterfall_setup_done = 1;
 }
 
-function waterfall_add(data) {
+function waterfall_add(data, start, end) {
     if (!waterfall_setup_done) return;
-    var w = fft_size;
+    var w = data.length;
 
     // measure waterfall min/max levels, if necessary
-    Waterfall.measureRange(data);
+    Waterfall.measureRange(data, start, end);
 
     // create new canvas if the current one is full (or there isn't one)
     if (canvas_actual_line <= 0) add_canvas();
@@ -1403,6 +1456,7 @@ function waterfall_clear() {
         x.parentNode.removeChild(x);
     }
     canvas_actual_line = -1;
+    wf_data = null;
 }
 
 function openwebrx_resize() {
