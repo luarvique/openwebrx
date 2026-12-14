@@ -263,11 +263,12 @@ class AprsParser(PickleModule):
         }
 
     def parseTimestamp(self, raw):
-        now = datetime.now()
         if raw[6] == "h":
+            now = datetime.now(timezone.utc)
             ts = datetime.strptime(raw[0:6], "%H%M%S")
-            ts = ts.replace(year=now.year, month=now.month, day=now.month, tzinfo=timezone.utc)
+            ts = ts.replace(year=now.year, month=now.month, day=now.day, tzinfo=timezone.utc)
         else:
+            now = datetime.now()
             ts = datetime.strptime(raw[0:6], "%d%H%M")
             ts = ts.replace(year=now.year, month=now.month)
             if raw[6] == "z":
