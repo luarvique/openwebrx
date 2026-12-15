@@ -20,6 +20,7 @@ from owrx.reporting import ReportingEngine
 from owrx.version import openwebrx_version
 from owrx.audio.queue import DecoderQueue
 from owrx.admin import add_admin_parser, run_admin_action
+from owrx.letsencrypt import LetsEncryptManager
 from owrx.reporting import ReportingEngine
 from owrx.markers import Markers
 from owrx.gps import GpsUpdater
@@ -166,11 +167,13 @@ Support and info:       https://groups.io/g/openwebrx
     reportServerState("ServerStarted")
 
     try:
-        # This is our HTTP server
-        server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
         # We expect to find SSL certificate here
         keyFile  = "/etc/openwebrx/key.pem"
         certFile = "/etc/openwebrx/cert.pem"
+        # Obtain or renew a Let's Encrypt certificate, if configured
+        LetsEncryptManager.start(keyFile, certFile)
+        # This is our HTTP server
+        server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
         # If SSL certificate found, use HTTPS instead of HTTP
         if os.path.isfile(keyFile) and os.path.isfile(certFile):
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -188,6 +191,7 @@ Support and info:       https://groups.io/g/openwebrx
     except SignalException:
         pass
 
+    LetsEncryptManager.stop()
     WebSocketConnection.closeAll()
     Markers.stop()
     GpsUpdater.stop()

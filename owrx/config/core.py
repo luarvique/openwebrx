@@ -21,6 +21,14 @@ class CoreConfig(object):
             # won't work this way because values must be strings, but this is effectively the way it behaves.
             #"bind_address": None,
         },
+        "letsencrypt": {
+            "enabled": "false",
+            "domains": "",
+            "email": "",
+            "staging": "false",
+            "renew_days": "30",
+            "config_dir": "/var/lib/openwebrx/letsencrypt",
+        },
         "aprs": {
             "symbols_path": "/usr/share/aprs-symbols/png"
         }
@@ -73,6 +81,13 @@ class CoreConfig(object):
         self.aprs_symbols_path = config.get("aprs", "symbols_path")
         self.temperature_sensor = config.get("core", "temperature_sensor")
 
+        self.letsencrypt_enabled = config.getboolean("letsencrypt", "enabled")
+        self.letsencrypt_domains = [d.strip() for d in config.get("letsencrypt", "domains").split(",") if d.strip()]
+        self.letsencrypt_email = config.get("letsencrypt", "email", fallback=None) or None
+        self.letsencrypt_staging = config.getboolean("letsencrypt", "staging")
+        self.letsencrypt_renew_days = config.getint("letsencrypt", "renew_days")
+        self.letsencrypt_config_dir = config.get("letsencrypt", "config_dir")
+
         # Store trusted proxies in a list of string form
         if self.web_trusted_proxies is not None:
             self.web_trusted_proxies = [ip.strip() for ip in self.web_trusted_proxies.split(',')]
@@ -113,3 +128,20 @@ class CoreConfig(object):
     def get_temperature_sensor(self):
         return self.temperature_sensor
 
+    def get_letsencrypt_enabled(self) -> bool:
+        return self.letsencrypt_enabled
+
+    def get_letsencrypt_domains(self) -> List[str]:
+        return self.letsencrypt_domains
+
+    def get_letsencrypt_email(self) -> Optional[str]:
+        return self.letsencrypt_email
+
+    def get_letsencrypt_staging(self) -> bool:
+        return self.letsencrypt_staging
+
+    def get_letsencrypt_renew_days(self) -> int:
+        return self.letsencrypt_renew_days
+
+    def get_letsencrypt_config_dir(self) -> str:
+        return self.letsencrypt_config_dir
