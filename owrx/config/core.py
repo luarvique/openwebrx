@@ -23,7 +23,14 @@ class CoreConfig(object):
         },
         "aprs": {
             "symbols_path": "/usr/share/aprs-symbols/png"
-        }
+        },
+        "ssl": {
+            # Automatic certificates (Let's Encrypt / ACME), see openwebrx.conf
+            "acme_domains": "",
+            "acme_challenge_port": 80,
+            "acme_renew_days": 30,
+            "acme_redirect": True,
+        },
     }
 
     sharedConfig = None
@@ -73,6 +80,13 @@ class CoreConfig(object):
         self.aprs_symbols_path = config.get("aprs", "symbols_path")
         self.temperature_sensor = config.get("core", "temperature_sensor")
 
+        self.acme_domains = [d.strip() for d in config.get("ssl", "acme_domains").replace(";", ",").replace(" ", ",").split(",") if d.strip()]
+        self.acme_challenge_port = config.getint("ssl", "acme_challenge_port")
+        self.acme_renew_days = config.getint("ssl", "acme_renew_days")
+        self.acme_redirect = config.getboolean("ssl", "acme_redirect")
+        # automatic certificates are enabled by listing domain names
+        self.acme_enabled = len(self.acme_domains) > 0
+
         # Store trusted proxies in a list of string form
         if self.web_trusted_proxies is not None:
             self.web_trusted_proxies = [ip.strip() for ip in self.web_trusted_proxies.split(',')]
@@ -103,6 +117,21 @@ class CoreConfig(object):
 
     def get_temporary_directory(self) -> str:
         return self.temporary_directory
+
+    def get_acme_enabled(self) -> bool:
+        return self.acme_enabled
+
+    def get_acme_domains(self) -> List[str]:
+        return self.acme_domains
+
+    def get_acme_challenge_port(self) -> int:
+        return self.acme_challenge_port
+
+    def get_acme_renew_days(self) -> int:
+        return self.acme_renew_days
+
+    def get_acme_redirect(self) -> bool:
+        return self.acme_redirect
 
     def get_aprs_symbols_path(self) -> str:
         return self.aprs_symbols_path

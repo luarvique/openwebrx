@@ -23,7 +23,7 @@ This is the **improved version** of the OpenWebRX online SDR. The pre-built Open
 * Map shows nearby HAM repeaters.
 * Better map information, with distances, APRS paths, weather, etc.
 * Support for configurable session timeout, with a policy page.
-* HTTPS protocol support (requires certificate).
+* HTTPS support, with automatic or manually supplied certificates.
 * Foldable receiver panel with configurable opacity.
 * Spectrum display.
 

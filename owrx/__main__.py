@@ -22,6 +22,7 @@ from owrx.audio.queue import DecoderQueue
 from owrx.admin import add_admin_parser, run_admin_action
 from owrx.reporting import ReportingEngine
 from owrx.markers import Markers
+from owrx.acme import TlsServerMixin, setup_ssl
 from owrx.gps import GpsUpdater
 from owrx.wifi import WiFi
 from datetime import datetime
@@ -32,7 +33,7 @@ import socket
 import os.path
 import ssl
 
-class ThreadedHttpServer(ThreadingMixIn, HTTPServer):
+class ThreadedHttpServer(TlsServerMixin, ThreadingMixIn, HTTPServer):
     def __init__(self, web_port, RequestHandlerClass, use_ipv6, bind_address=None):
         if bind_address is None:
             bind_address = "::" if use_ipv6 else "0.0.0.0"
@@ -165,28 +166,20 @@ Support and info:       https://groups.io/g/openwebrx
     # Report server started
     reportServerState("ServerStarted")
 
+    sslManager = None
     try:
         # This is our HTTP server
         server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
-        # We expect to find SSL certificate here
-        keyFile  = "/etc/openwebrx/key.pem"
-        certFile = "/etc/openwebrx/cert.pem"
-        # If SSL certificate found, use HTTPS instead of HTTP
-        if os.path.isfile(keyFile) and os.path.isfile(certFile):
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.load_cert_chain(certFile, keyFile)
-            server.socket = ctx.wrap_socket(server.socket, server_side=True)
-            logger.info("Found SSL certificate, using https:// protocol.")
-        else:
-            logger.info("No SSL certificate, using http:// protocol.")
-            logger.info("To enable https://, supply SSL certificate:")
-            logger.info("    " + certFile)
-            logger.info("    " + keyFile)
+        # HTTPS, using a manually installed or an automatically obtained (Let's Encrypt) certificate
+        sslManager = setup_ssl(coreConfig, server)
         # Run the server
         logger.info("Ready to serve requests.")
         server.serve_forever()
     except SignalException:
         pass
+
+    if sslManager is not None:
+        sslManager.stop()
 
     WebSocketConnection.closeAll()
     Markers.stop()
