@@ -710,25 +710,25 @@ IsmMessagePanel.prototype.render = function() {
 IsmMessagePanel.prototype.formatAttr = function(msg, key) {
     return('<td class="attr" colspan="2">' +
         '<div style="border-bottom:1px dotted;">' +
-        '<span style="float:left;">' + key + '</span>' +
-        '<span style="float:right;word-break:break-all;">' + msg[key] + '</span>' +
+        '<span style="float:left;">' + Utils.htmlEscape(key) + '</span>' +
+        '<span style="float:right;word-break:break-all;">' + Utils.htmlEscape(msg[key]) + '</span>' +
         '</div></td>'
     );
 };
 
 IsmMessagePanel.prototype.pushMessage = function(msg) {
     // Get basic information, assume white color if missing
-    var address = msg.hasOwnProperty('id')? msg.id : '???';
-    var device  = msg.hasOwnProperty('model')? msg.model : '';
-    var tstamp  = msg.hasOwnProperty('timestamp')? Utils.HHMMSS(msg.timestamp) : '';
-    var color   = msg.hasOwnProperty('color')? msg.color : '#FFF';
+    var address = msg.id || '???';
+    var device  = msg.model || '';
+    var tstamp  = msg.timestamp? Utils.HHMMSS(msg.timestamp) : '';
+    var color   = msg.color || '#FFF';
 
     // Append message header (address, time, etc)
     var $b = $(this.el).find('tbody');
     $b.append($(
         '<tr>' +
-            '<td class="address">' + address + '</td>' +
-            '<td class="device">' + device + '</td>' +
+            '<td class="address">' + Utils.htmlEscape(address) + '</td>' +
+            '<td class="device">' + Utils.htmlEscape(device) + '</td>' +
             '<td class="timestamp" style="text-align:right;" colspan="2">' + tstamp + '</td>' +
         '</tr>'
     ).css('background-color', color).css('color', '#000'));
