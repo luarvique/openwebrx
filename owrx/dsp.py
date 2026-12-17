@@ -466,7 +466,6 @@ class DspManager(SdrSourceEventClient, ClientDemodulatorSecondaryDspEventClient)
             "audio_service_id": "int",
             "nr_enabled": "bool",
             "nr_threshold": "int",
-            "rig_transmit": "bool",
         }
         self.localProps = PropertyValidator(PropertyLayer().filter(*validators.keys()), validators)
 
@@ -593,6 +592,9 @@ class DspManager(SdrSourceEventClient, ClientDemodulatorSecondaryDspEventClient)
 
         self.rigControl = RigControl(self.props)
 
+    def setTransmit(self, tx: bool):
+        if self.rigControl is not None:
+            self.rigControl.setTransmit(tx)
 
     def setSecondaryFftSize(self, size):
         self.chain.setSecondaryFftSize(size)

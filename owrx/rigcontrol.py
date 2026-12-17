@@ -328,7 +328,6 @@ class RigControl():
             props.wireProperty("center_freq", self.setCenterFrequency),
             props.wireProperty("rig_enabled", self.setRigEnabled),
             props.wireProperty("rig_tx_enabled", self.setRigTxEnabled),
-            props.wireProperty("rig_transmit", self.setTransmit),
             props.wireProperty("mod", self.setDemodulator),
         ]
 
