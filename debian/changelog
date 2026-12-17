@@ -1,3 +1,12 @@
+openwebrx (1.2.134) bullseye jammy; urgency=low
+
+  * Fixed rig TX potentially triggered without magic key.
+  * Fixed potential HTML injection via Meshtastic messages.
+  * Fixed potential HTML injection via ISM messages.
+  * Now disabling TX before disconnecting from the rig.
+
+ -- Marat Fayzullin <luarvique@gmail.com>  Thu, 17 Dec 2026 16:12:00 +0000
+
 openwebrx (1.2.133) bullseye jammy; urgency=low
 
   * Added sample rates supported by new AirspyHF+ firmware.

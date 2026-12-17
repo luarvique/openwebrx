@@ -1,3 +1,9 @@
+**1.2.134**
+- Fixed rig TX potentially triggered without magic key.
+- Fixed potential HTML injection via Meshtastic messages.
+- Fixed potential HTML injection via ISM messages.
+- Now disabling TX before disconnecting from the rig.
+
 **1.2.133**
 - Added sample rates supported by new AirspyHF+ firmware.
 - Added configurable list of banned user agents.
