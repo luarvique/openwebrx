@@ -1,5 +1,5 @@
 from owrx.config import Config
-from csdr.chain.fft import FftChain
+from csdr.chain.fft import FftChain, WindowFftChain
 from owrx.source import SdrSourceEventClient, SdrSourceState, SdrClientClass
 from owrx.property import PropertyStack
 from pycsdr.modules import Buffer
@@ -8,6 +8,43 @@ import threading
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+class WindowSpectrum:
+    def __init__(self, source, start, end, options):
+        props = source.getProps()
+        self.chain = WindowFftChain(
+            props["samp_rate"],
+            props["center_freq"],
+            start,
+            end,
+            options["fft_size"],
+            options["fft_voverlap_factor"],
+            options["fft_fps"],
+            options["fft_compression"],
+        )
+        self.bounds = self.chain.bounds
+        self.source = source
+        self.reader = None
+
+    def start(self, write, finished):
+        output = Buffer(self.chain.getOutputFormat())
+        self.reader = output.getReader()
+        self.chain.setWriter(output)
+        self.chain.setReader(self.source.getBuffer().getReader())
+
+        def run():
+            try:
+                self.chain.pump(self.reader.read, write)()
+            finally:
+                finished()
+
+        threading.Thread(target=run, name="window_spectrum", daemon=True).start()
+
+    def stop(self):
+        if self.reader is not None:
+            self.reader.stop()
+        self.chain.stop()
 
 
 class SpectrumThread(SdrSourceEventClient):
