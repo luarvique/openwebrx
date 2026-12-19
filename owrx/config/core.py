@@ -27,7 +27,8 @@ class CoreConfig(object):
             "email": "",
             "staging": "false",
             "renew_days": "30",
-            "config_dir": "/var/lib/openwebrx/letsencrypt",
+            "challenge_port": "80",
+            "config_dir": "",
         },
         "aprs": {
             "symbols_path": "/usr/share/aprs-symbols/png"
@@ -86,7 +87,8 @@ class CoreConfig(object):
         self.letsencrypt_email = config.get("letsencrypt", "email", fallback=None) or None
         self.letsencrypt_staging = config.getboolean("letsencrypt", "staging")
         self.letsencrypt_renew_days = config.getint("letsencrypt", "renew_days")
-        self.letsencrypt_config_dir = config.get("letsencrypt", "config_dir")
+        self.letsencrypt_challenge_port = config.getint("letsencrypt", "challenge_port")
+        self.letsencrypt_config_dir = config.get("letsencrypt", "config_dir") or os.path.join(self.data_directory, "letsencrypt")
 
         # Store trusted proxies in a list of string form
         if self.web_trusted_proxies is not None:
@@ -142,6 +144,9 @@ class CoreConfig(object):
 
     def get_letsencrypt_renew_days(self) -> int:
         return self.letsencrypt_renew_days
+
+    def get_letsencrypt_challenge_port(self) -> int:
+        return self.letsencrypt_challenge_port
 
     def get_letsencrypt_config_dir(self) -> str:
         return self.letsencrypt_config_dir
