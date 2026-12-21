@@ -713,7 +713,7 @@ DabMetaPanel.prototype.update = function(data) {
         if (this.programmeTimeout) clearTimeout(this.programmeTimeout);
         this.programmeTimeout = setTimeout(function() {
             // user has selected a programme to play. don't interfere.
-            me.$select.val(this.service_id);
+            me.$select.val(me.service_id);
             if (me.$select.val()) return;
             me.$select.val(me.$select.find('option:first').val()).change();
         }, 1000);
