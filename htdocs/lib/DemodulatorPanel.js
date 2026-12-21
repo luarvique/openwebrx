@@ -253,6 +253,8 @@ DemodulatorPanel.prototype.setInitialParams = function(params) {
 };
 
 DemodulatorPanel.prototype.resetInitialParams = function() {
+    clearTimeout(this.centerFreqTimeout);
+    this.centerFreqTimeout = false;
     this.initialParams = {};
 };
 

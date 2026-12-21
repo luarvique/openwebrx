@@ -12,6 +12,15 @@ Waterfall.cont_levels  = { min: -150, max: 0 };
 Waterfall.auto_min_range = 0;
 Waterfall.measure_minmax_now = false;
 Waterfall.measure_minmax_continuous = false;
+Waterfall.windowSpectrumEnabled = false;
+Waterfall.windowSpectrumSourceReady = false;
+Waterfall.windowSpectrumSequence = -1;
+Waterfall.windowSpectrumAccepted = -1;
+Waterfall.windowSpectrumMinimum = 0;
+Waterfall.windowSpectrumSent = null;
+Waterfall.windowSpectrumTimer = null;
+Waterfall.windowSpectrumLastSend = -Infinity;
+Waterfall.frame = null;
 
 // Get current waterfall min/max levels range.
 Waterfall.getRange = function() {
@@ -127,26 +136,42 @@ Waterfall.updateContinuousColors = function(levels) {
 };
 
 // Measure min/max levels from the incoming data, if necessary.
-Waterfall.measureRange = function(data) {
+Waterfall.measureRange = function(data, frameStart, frameEnd) {
     // Drop out unless we actually need to measure levels
     if (!this.measure_minmax_now && !this.measure_minmax_continuous) return;
 
     // Get visible range of frequencies
     var range = get_visible_freq_range();
-    var start = center_freq - bandwidth / 2;
+    if (!range || !bandwidth) return;
+    var sdrStart = center_freq - bandwidth / 2;
+    if (typeof(frameStart) !== 'number' || typeof(frameEnd) !== 'number' || frameEnd <= frameStart) {
+        frameStart = sdrStart;
+        frameEnd = sdrStart + bandwidth;
+    }
+    var frameSpan = frameEnd - frameStart;
 
     // This is based on an oversampling factor of about 1.25
-    range.start = Math.max(0.1, (range.start - start) / bandwidth);
-    range.end   = Math.min(0.9, (range.end - start) / bandwidth);
+    var visStart = Math.max(0.1, (range.start - sdrStart) / bandwidth);
+    var visEnd   = Math.min(0.9, (range.end - sdrStart) / bandwidth);
 
     // Align to the range edges, do not let things flip over
-    if (range.start >= 0.9)
-        range.start = range.end - range.bw / bandwidth;
-    else if (range.end <= 0.1)
-        range.end = range.start + range.bw / bandwidth;
+    if (visStart >= 0.9)
+        visStart = visEnd - range.bw / bandwidth;
+    else if (visEnd <= 0.1)
+        visEnd = visStart + range.bw / bandwidth;
+
+    var freqStart = Math.max(frameStart, sdrStart + visStart * bandwidth);
+    var freqEnd   = Math.min(frameEnd, sdrStart + visEnd * bandwidth);
+    if (freqEnd <= freqStart) {
+        freqStart = Math.max(frameStart, range.start);
+        freqEnd   = Math.min(frameEnd, range.end);
+    }
 
     // Find min/max levels within the range
-    data = data.slice(range.start * data.length, range.end * data.length);
+    var sliceStart = Math.max(0, Math.min(data.length, Math.floor((freqStart - frameStart) / frameSpan * data.length)));
+    var sliceEnd   = Math.max(0, Math.min(data.length, Math.ceil((freqEnd - frameStart) / frameSpan * data.length)));
+    data = sliceEnd > sliceStart ? data.slice(sliceStart, sliceEnd) : data;
+    if (!data.length) return;
     var levels = {
         min: Math.min.apply(Math, data),
         max: Math.max.apply(Math, data)
@@ -161,6 +186,127 @@ Waterfall.measureRange = function(data) {
     if (this.measure_minmax_continuous) {
         this.updateContinuousColors(levels);
     }
+};
+
+// Reset per-user window spectrum state and clear waterfall/spectrum buffers.
+Waterfall.resetWindowSpectrum = function(resetSession = false) {
+    clearTimeout(this.windowSpectrumTimer);
+    this.windowSpectrumTimer = null;
+    this.windowSpectrumSent = null;
+    if (resetSession) {
+        this.windowSpectrumEnabled = false;
+        this.windowSpectrumSourceReady = false;
+        this.windowSpectrumSequence = -1;
+        this.windowSpectrumAccepted = -1;
+        this.windowSpectrumMinimum = 0;
+        this.windowSpectrumLastSend = -Infinity;
+    } else {
+        this.windowSpectrumMinimum = this.windowSpectrumSequence + 1;
+    }
+    this.frame = null;
+    waterfall_clear();
+    if (spectrum) spectrum.resetData();
+};
+
+// Enable or disable per-user window spectrum calculation.
+Waterfall.setWindowSpectrumEnabled = function(enabled) {
+    this.windowSpectrumEnabled = !!enabled;
+};
+
+// Update SDR source readiness for window spectrum calculation.
+Waterfall.setWindowSpectrumSourceReady = function(ready) {
+    this.windowSpectrumSourceReady = !!ready;
+    this.resetWindowSpectrum();
+    this.scheduleWindowSpectrum();
+};
+
+// Request a window spectrum update for the currently visible frequency range.
+Waterfall.scheduleWindowSpectrum = function() {
+    if (!this.windowSpectrumEnabled || !this.windowSpectrumSourceReady || !Number.isFinite(center_freq) ||
+        !bandwidth || !waterfallWidth() ||
+        !ws || ws.readyState !== WebSocket.OPEN || this.windowSpectrumTimer !== null) return;
+
+    var visible = get_visible_freq_range();
+    var low = center_freq - bandwidth / 2;
+    var high = center_freq + bandwidth / 2;
+    var width = zoom_level === 0 ? bandwidth : Math.min(bandwidth, visible.bw * 1.2);
+    var start = Math.max(low, Math.min(high - width, visible.start - (width - visible.bw) / 2));
+    var end = width === bandwidth ? high : Math.min(high, start + width);
+    if (this.windowSpectrumSent && this.windowSpectrumSent.start === start && this.windowSpectrumSent.end === end) return;
+
+    var delay = 100 - (performance.now() - this.windowSpectrumLastSend);
+    if (delay > 0) {
+        var me = this;
+        this.windowSpectrumTimer = setTimeout(function() {
+            me.windowSpectrumTimer = null;
+            me.scheduleWindowSpectrum();
+        }, Math.ceil(delay));
+        return;
+    }
+
+    this.windowSpectrumLastSend = performance.now();
+    this.windowSpectrumSent = { start: start, end: end };
+    ws.send(JSON.stringify({
+        type: "spectrumcontrol",
+        params: {
+            sequence: ++this.windowSpectrumSequence,
+            window_start: start,
+            window_end: end
+        }
+    }));
+};
+
+// Decode and render a primary FFT frame covering [start, end].
+Waterfall.renderSpectrum = function(data, start, end) {
+    var values;
+    if (fft_compression === "none") {
+        if (data.byteLength !== fft_size * 4) return false;
+        values = new Float32Array(data);
+    } else if (fft_compression === "adpcm") {
+        fft_codec.reset();
+        var decoded = fft_codec.decode(new Uint8Array(data));
+        if (decoded.length - COMPRESS_FFT_PAD_N !== fft_size) return false;
+        values = new Float32Array(fft_size);
+        for (var i = 0; i < values.length; i++) values[i] = decoded[i + COMPRESS_FFT_PAD_N] / 100;
+    } else {
+        return false;
+    }
+
+    if (!this.frame || this.frame.start !== start || this.frame.end !== end ||
+        this.frame.bins !== values.length) {
+        finish_waterfall_canvas();
+        if (spectrum) spectrum.resetData();
+        this.frame = { start: start, end: end, bins: values.length };
+    }
+    waterfall_add(values, start, end);
+    if (spectrum) spectrum.update(values, start, end);
+    if (scanner) scanner.update(values, start, end);
+    monitorLevels(values, start, end);
+    return true;
+};
+
+// Process a shared full-span FFT frame (binary message type 1).
+Waterfall.updateSharedSpectrum = function(data) {
+    if (bandwidth && (!this.windowSpectrumEnabled || this.windowSpectrumAccepted < 0)) {
+        this.renderSpectrum(data, center_freq - bandwidth / 2, center_freq + bandwidth / 2);
+    }
+};
+
+// Process a per-user windowed FFT frame (binary message type 5).
+Waterfall.updateWindowSpectrum = function(data) {
+    if (!this.windowSpectrumEnabled || data.byteLength < 20) return;
+    var header = new DataView(data);
+    var sequence = header.getUint32(0, true);
+    if (sequence < Math.max(this.windowSpectrumMinimum, this.windowSpectrumAccepted)) return;
+    var start = header.getFloat64(4, true);
+    var end = header.getFloat64(12, true);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+    if (!this.renderSpectrum(data.slice(20), start, end)) return;
+    if (sequence === this.windowSpectrumSequence && sequence > this.windowSpectrumAccepted && this.windowSpectrumSent) {
+        performance.clearMeasures("waterfall-window-first-frame");
+        performance.measure("waterfall-window-first-frame", { start: this.windowSpectrumLastSend });
+    }
+    this.windowSpectrumAccepted = sequence;
 };
 
 // Create a color based on the dB value and current color theme.

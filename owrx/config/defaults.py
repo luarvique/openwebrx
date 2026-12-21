@@ -15,6 +15,7 @@ defaultConfig = PropertyLayer(
     photo_title="Panorama of Budapest from Schönherz Zoltán Dormitory",
     photo_desc="",
     fft_fps=9,
+    waterfall_window_fft=True,
     fft_size=4096,
     fft_voverlap_factor=0.3,
     audio_compression="adpcm",

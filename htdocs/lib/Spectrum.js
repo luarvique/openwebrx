@@ -15,9 +15,19 @@ function Spectrum(el, msec) {
     this.close();
 };
 
-Spectrum.prototype.update = function(data) {
+Spectrum.prototype.resetData = function() {
+    this.data = [];
+};
+
+Spectrum.prototype.update = function(data, start, end) {
     // Do not update if no redraw timer or no canvas
     if (!this.timer || (this.el.clientHeight == 0)) return;
+
+    if (this.start !== start || this.end !== end) {
+        this.data = [];
+        this.start = start;
+        this.end = end;
+    }
 
     var i = this.data.length < data.length? this.data.length : data.length;
 
@@ -47,13 +57,6 @@ Spectrum.prototype.draw = function() {
     if (!this.timer || (this.el.clientHeight == 0)) return;
 
     var vis_freq    = get_visible_freq_range();
-    var vis_center  = vis_freq.center;
-    var vis_start   = 0.5 - (center_freq - vis_freq.start) / bandwidth;
-    var vis_end     = 0.5 - (center_freq - vis_freq.end) / bandwidth;
-
-    var data_start  = Math.round(fft_size * vis_start);
-    var data_end    = Math.round(fft_size * vis_end);
-    var data_width  = data_end - data_start;
     var data_height = Math.abs(this.max - this.min);
     var spec_width  = this.el.offsetWidth;
     var spec_height = this.el.offsetHeight;
@@ -82,24 +85,15 @@ Spectrum.prototype.draw = function() {
 //        this.ctx.stroke();
 //    }
 
-    // Draw spectrum
-    if(spec_width <= data_width) {
-        var x_ratio = data_width / spec_width;
-        var y_ratio = spec_height / data_height;
-        for(var x=0; x<spec_width; x++) {
-            var y = (this.data[data_start + ((x * x_ratio) | 0)] - this.min) * y_ratio;
-            this.ctx.fillRect(x, spec_height, 1, -y);
-        }
-    } else {
-        var x_ratio = spec_width / data_width;
-        var y_ratio = spec_height / data_height;
-        var x_pos   = 0;
-        for(var x=0; x<data_width; x++) {
-            var y = (this.data[data_start + x] - this.min) * y_ratio;
-            var k = ((x + 1) * x_ratio) | 0;
-            this.ctx.fillRect(x_pos, spec_height, k - x_pos, -y);
-            x_pos = k;
-        }
+    if (!vis_freq || !this.data.length || !data_height) return;
+    var span = this.end - this.start;
+    var y_ratio = spec_height / data_height;
+    for (var x = 0; x < spec_width; x++) {
+        var frequency = vis_freq.start + (x + 0.5) * vis_freq.bw / spec_width;
+        if (frequency < this.start || frequency >= this.end) continue;
+        var bin = Math.floor(this.data.length * (frequency - this.start) / span);
+        var y = (this.data[bin] - this.min) * y_ratio;
+        this.ctx.fillRect(x, spec_height, 1, -y);
     }
 };
 

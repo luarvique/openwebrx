@@ -8,16 +8,24 @@ function Scanner(bookmarkBar, msec) {
     this.timer     = 0;
 }
 
-Scanner.prototype.update = function(data) {
+Scanner.prototype.update = function(data, start, end) {
     // Do not update if no timer or no bookmarks
     if (!this.timer || !this.bookmarks || !this.bookmarks.length) return;
+
+    var has_bounds = typeof(start) === 'number' && typeof(end) === 'number' && end > start;
+    var span = has_bounds ? (end - start) : bandwidth;
+    if (!(span > 0)) return;
 
     // Average level over time for each bookmark
     for(var j=0 ; j<this.bookmarks.length ; ++j) {
         var b = this.bookmarks[j];
         if (b.frequency > 0) {
-            var l = data[Math.round(b.pos * data.length)];
-            b.level += (l - b.level) / 3.0;
+            var pos = has_bounds ? (b.frequency - start) / span : b.pos;
+            var index = Math.round(pos * data.length);
+            if (index >= 0 && index < data.length) {
+                var l = data[index];
+                b.level += (l - b.level) / 3.0;
+            }
         }
     }
 }

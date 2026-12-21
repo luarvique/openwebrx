@@ -572,8 +572,8 @@ class SdrSource(ABC):
                 self.spectrumThread = None
 
     def writeSpectrumData(self, data):
-        for c in self.spectrumClients:
-            c.write_spectrum_data(data)
+        for c in tuple(self.spectrumClients):
+            c.write_spectrum_data(self, data)
 
     def getState(self) -> SdrSourceState:
         return self.state
