@@ -2,8 +2,9 @@ from owrx.toolbox import TextParser
 from owrx.reporting import ReportingEngine
 from owrx.map import Map, LatLngLocation
 from owrx.bands import Bandplan
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 import json
+import re
 
 import logging
 
@@ -33,6 +34,53 @@ class SondeLocation(LatLngLocation):
         return res
 
 
+def normalizeImet54(data, received):
+    if data.get("subtype") not in ("iMet-54", "IMET54"):
+        return None
+    identifier = data.get("id")
+    if not isinstance(identifier, str) or not re.fullmatch(r"IMET5-[0-9]{8}", identifier):
+        return None
+
+    try:
+        fix_time = time.fromisoformat(data["datetime"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if fix_time.tzinfo != timezone.utc:
+        return None
+
+    # imet54mod reports rounded UTC seconds of day as the frame number.
+    frame = data.get("frame")
+    seconds = fix_time.hour * 3600 + fix_time.minute * 60 + fix_time.second
+    if type(frame) is not int or frame != seconds + (fix_time.microsecond >= 500000):
+        return None
+
+    # The sonde gives only the time of day. Use the date nearest reception.
+    fix = datetime.combine(received.date(), fix_time)
+    if fix - received > timedelta(hours=12):
+        fix -= timedelta(days=1)
+    elif received - fix > timedelta(hours=12):
+        fix += timedelta(days=1)
+
+    normalized = {
+        "type": "iMet-54",
+        "id": identifier.removeprefix("IMET5-"),
+        "frame": frame,
+        "datetime": fix.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "ref_datetime": "UTC",
+        "ref_position": "MSL",
+    }
+    for field, low, high in (
+        ("lat", -90, 90), ("lon", -180, 180), ("alt", -1000, 65000),
+        ("temp", -273, 100), ("humidity", 0, 100),
+    ):
+        value = data.get(field)
+        if type(value) in (int, float) and low <= value <= high:
+            normalized[field] = value
+        elif field in ("lat", "lon", "alt"):
+            return None
+    return normalized
+
+
 class SondeParser(TextParser):
     def __init__(self, service: bool = False):
         super().__init__(filePrefix="SONDE", service=service)
@@ -52,11 +100,16 @@ class SondeParser(TextParser):
         # Expect JSON data in text form
         try:
             data = json.loads(msg)
-        except Exception:
-            logger.debug("Discarding raw message: '%s'", msg.decode("utf-8"))
+        except ValueError:
+            logger.debug("Discarding raw message: %r", msg)
             return None
 
-        # Ignore "datetime" field for now ("%04d-%02d-%02dT%02d:%02d:%06.3fZ")
+        if not isinstance(data, dict):
+            return None
+        if data.get("type") == "IMET5":
+            data = normalizeImet54(data, datetime.now(timezone.utc))
+            if data is None:
+                return None
         out = {
             "mode"      : "SONDE",
             "timestamp" : round(datetime.now().timestamp() * 1000),

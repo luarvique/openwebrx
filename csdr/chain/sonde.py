@@ -1,5 +1,5 @@
 from csdr.chain.demodulator import ServiceDemodulator, DialFrequencyReceiver
-from csdr.module.sonde import Mts01Module, Rs41Module, Dfm9Module, Dfm17Module, M10Module, M20Module
+from csdr.module.sonde import Mts01Module, Rs41Module, Dfm9Module, Dfm17Module, M10Module, M20Module, Imet54Module
 from owrx.sonde import SondeParser
 
 
@@ -54,3 +54,8 @@ class M20Demodulator(SondeDemodulator):
     def __init__(self, sampleRate: int = 76800, service: bool = False):
         module = M20Module(sampleRate, jsonOutput = True)
         super().__init__(module, sampleRate, service)
+
+
+class Imet54Demodulator(SondeDemodulator):
+    def __init__(self, service: bool = False):
+        super().__init__(Imet54Module(jsonOutput=True), 48000, service)

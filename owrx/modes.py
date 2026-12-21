@@ -411,6 +411,16 @@ class Modes(object):
         ),
         # Radiosonde modes
         DigitalMode(
+            "sonde-imet54",
+            "Sonde iMet-54",
+            underlying=["nfm"],
+            bandpass=Bandpass(-8000, 8000),
+            requirements=["sonde_imet"],
+            service=True,
+            squelch=False,
+            secondaryFft=False
+        ),
+        DigitalMode(
             "sonde-rs41",
             "Sonde RS41",
             underlying=["nfm"],
