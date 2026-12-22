@@ -20,7 +20,7 @@ from owrx.reporting import ReportingEngine
 from owrx.version import openwebrx_version
 from owrx.audio.queue import DecoderQueue
 from owrx.admin import add_admin_parser, run_admin_action
-from owrx.letsencrypt import TlsServerMixin, setup_ssl
+from owrx.letsencrypt import TlsServerMixin
 from owrx.reporting import ReportingEngine
 from owrx.markers import Markers
 from owrx.gps import GpsUpdater
@@ -168,7 +168,7 @@ Support and info:       https://groups.io/g/openwebrx
     try:
         # This is our HTTP server
         server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
-        sslManager = setup_ssl(coreConfig, server)
+        sslManager = server.setup_ssl(coreConfig)
         # Run the server
         logger.info("Ready to serve requests.")
         server.serve_forever()

@@ -22,7 +22,6 @@ class CoreConfig(object):
             #"bind_address": None,
         },
         "letsencrypt": {
-            "enabled": "false",
             "domains": "",
             "email": "",
             "staging": "false",
@@ -82,7 +81,6 @@ class CoreConfig(object):
         self.aprs_symbols_path = config.get("aprs", "symbols_path")
         self.temperature_sensor = config.get("core", "temperature_sensor")
 
-        self.letsencrypt_enabled = config.getboolean("letsencrypt", "enabled")
         self.letsencrypt_domains = [d.strip() for d in config.get("letsencrypt", "domains").split(",") if d.strip()]
         self.letsencrypt_email = config.get("letsencrypt", "email", fallback=None) or None
         self.letsencrypt_staging = config.getboolean("letsencrypt", "staging")
@@ -131,7 +129,7 @@ class CoreConfig(object):
         return self.temperature_sensor
 
     def get_letsencrypt_enabled(self) -> bool:
-        return self.letsencrypt_enabled
+        return len(self.letsencrypt_domains) > 0
 
     def get_letsencrypt_domains(self) -> List[str]:
         return self.letsencrypt_domains

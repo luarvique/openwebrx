@@ -19,15 +19,30 @@ DIRECTORY_URLS = {
 }
 
 
-def load_ssl_context(certFile, keyFile=None):
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(certFile, keyFile)
-    return ctx
-
-
 class TlsServerMixin(object):
-    ssl_context = None
-    require_tls = False
+    def __init__(self):
+        self.ssl_context = None
+        self.require_tls = False
+
+    def load_ssl_context(certFile, keyFile=None):
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(certFile, keyFile)
+        return ctx
+
+    def setup_ssl(self, coreConfig, keyFile="/etc/openwebrx/key.pem", certFile="/etc/openwebrx/cert.pem"):
+        # Manually installed certificates always take precedence.
+        if os.path.isfile(keyFile) and os.path.isfile(certFile):
+            logger.info("Found SSL certificate, using https:// protocol.")
+            self.ssl_context = self.load_ssl_context(certFile, keyFile)
+        elif coreConfig.get_letsencrypt_enabled():
+            self.require_tls = True
+            manager = LetsEncryptManager(coreConfig, server)
+            manager.start()
+            return manager
+        else:
+            logger.info("No SSL certificate, using http:// protocol.")
+            logger.info("To enable https://, supply SSL certificate:\n    %s\n    %s", certFile, keyFile)
+        return None
 
     def get_request(self):
         sock, addr = super().get_request()
@@ -51,22 +66,6 @@ class TlsServerMixin(object):
             logger.debug("Connection from %s failed: %s", client_address, sys.exc_info()[1])
         else:
             super().handle_error(request, client_address)
-
-
-def setup_ssl(coreConfig, server, keyFile="/etc/openwebrx/key.pem", certFile="/etc/openwebrx/cert.pem"):
-    # Manually installed certificates always take precedence.
-    if os.path.isfile(keyFile) and os.path.isfile(certFile):
-        server.ssl_context = load_ssl_context(certFile, keyFile)
-        logger.info("Found SSL certificate, using https:// protocol.")
-    elif coreConfig.get_letsencrypt_enabled():
-        manager = LetsEncryptManager(coreConfig, server)
-        server.require_tls = True
-        manager.start()
-        return manager
-    else:
-        logger.info("No SSL certificate, using http:// protocol.")
-        logger.info("To enable https://, supply SSL certificate:\n    %s\n    %s", certFile, keyFile)
-    return None
 
 
 class LetsEncryptManager(object):
@@ -151,7 +150,7 @@ class LetsEncryptManager(object):
             os.chmod(self.certFile, 0o600)
             with open(self.certFile, "rb") as f:
                 delay = self._renewal_delay(f.read())
-            self.server.ssl_context = load_ssl_context(self.certFile)
+            self.server.ssl_context = self.server.load_ssl_context(self.certFile)
             return delay
         except FileNotFoundError:
             return 0
@@ -206,7 +205,7 @@ class LetsEncryptManager(object):
         bundle = private_key_pem + final_order.fullchain_pem.encode()
         delay = self._renewal_delay(bundle)
         # Validate the new key and chain before replacing the old pair or TLS context.
-        self.server.ssl_context = self._write_file(self.certFile, bundle, load_ssl_context)
+        self.server.ssl_context = self._write_file(self.certFile, bundle, self.server.load_ssl_context)
         logger.info("Let's Encrypt certificate installed, serving HTTPS with the new certificate.")
         return delay
 
