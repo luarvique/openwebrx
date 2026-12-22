@@ -113,6 +113,7 @@ class FeatureDetector(object):
         "hdradio": ["nrsc5"],
         "rigcontrol": ["hamlib"],
         "skimmer": ["csdr_skimmer"],
+        "sonde_imet": ["sonde_imet54"],
         "sonde": ["sonde_rs"],
         "mp3": ["lame"],
         "lora": ["lorarx"],
@@ -918,6 +919,12 @@ class FeatureDetector(object):
         the `csdr-skimmer` package from the OpenWebRX+ repositories.
         """
         return self.command_is_runnable("csdr-rttyskimmer -h")
+
+    def has_sonde_imet54(self):
+        """Decode iMet-54 sondes with a compatible imet54mod executable."""
+        return self.command_is_runnable(
+            "imet54mod - 48000 32 --IQ 0 --ecc --lpIQ --dc --ptu --json", expected_result=0
+        )
 
     def has_sonde_rs(self):
         """

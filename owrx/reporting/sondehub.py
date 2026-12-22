@@ -3,7 +3,7 @@ import json
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import formatdate
 from queue import Empty, Full, Queue
 from urllib import error, request
@@ -26,6 +26,7 @@ MANUFACTURERS = {
     "M10"   : "Meteomodem",
     "M20"   : "Meteomodem",
     "MTS01" : "Meteosis",
+    "iMet-54": "Intermet Systems",
 }
 
 
@@ -231,7 +232,6 @@ class SondehubReporter(FilteredReporter):
         if data is not None:
             try:
                 self.queue.put(data, block=False)
-                self.selfSpotCounter.inc()
                 self.lastSelfSpot = now
             except Full:
                 logger.warning("Sondehub queue overflow, one self reporting frame lost")
@@ -268,6 +268,8 @@ class SondehubReporter(FilteredReporter):
         # Get type and subtype
         type    = data["type"].upper() if "type" in data else ""
         subtype = data["subtype"].upper() if "subtype" in data else ""
+        if type == "IMET-54":
+            return "iMet-54", "iMet-54", "iMet-54"
         family  = ""
         # Guess device family
         if type.startswith("DFM") or ":DFM" in subtype:
@@ -299,6 +301,20 @@ class SondehubReporter(FilteredReporter):
         serial = str(data["id"]) if "id" in data else ""
         if not serial or serial.lower() == "xxxxxxxx":
             return None
+        if family == "iMet-54":
+            if not spot.get("freq") or data.get("ref_datetime") != "UTC" or data.get("ref_position") != "MSL":
+                return None
+            try:
+                fix = datetime.fromisoformat(data["datetime"])
+            except (KeyError, TypeError, ValueError):
+                return None
+            if fix.tzinfo != timezone.utc:
+                return None
+            # The date is reconstructed from the receiver clock. Allow a small
+            # live reception delay and respect SondeHub's future-time limit.
+            age = (datetime.now(timezone.utc) - fix).total_seconds()
+            if not -60 <= age <= 300:
+                return None
         # Compose data to report
         out = {
             "software_name"     : SOFTWARE_NAME,
@@ -317,6 +333,9 @@ class SondehubReporter(FilteredReporter):
         # Copy some fields over
         for field in ["datetime", "lat", "lon", "alt", "vel_h", "vel_v", "heading", "frame", "sats", "batt"]:
             if field in data:
+                out[field] = data[field]
+        if family == "iMet-54":
+            for field in ("ref_datetime", "ref_position"):
                 out[field] = data[field]
         # Validate some fields before copying them
         for field in ["temp", "humidity", "pressure", "batt"]:

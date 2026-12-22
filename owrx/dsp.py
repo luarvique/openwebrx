@@ -824,6 +824,9 @@ class DspManager(SdrSourceEventClient, ClientDemodulatorSecondaryDspEventClient)
         elif mod == "sonde-mts01":
             from csdr.chain.sonde import Mts01Demodulator
             return Mts01Demodulator()
+        elif mod == "sonde-imet54":
+            from csdr.chain.sonde import Imet54Demodulator
+            return Imet54Demodulator()
         elif mod == "sonde-rs41":
             from csdr.chain.sonde import Rs41Demodulator
             return Rs41Demodulator()

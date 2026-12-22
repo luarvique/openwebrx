@@ -39,3 +39,7 @@ class M20Module(SondeModule):
     def __init__(self, sampleRate: int = 76800, jsonOutput: bool = False):
         super().__init__("m20mod", sampleRate, jsonOutput, ["--ptu"])
 
+
+class Imet54Module(SondeModule):
+    def __init__(self, sampleRate: int = 48000, jsonOutput: bool = False):
+        super().__init__("imet54mod", sampleRate, jsonOutput, ["--ecc", "--lpIQ", "--dc", "--ptu"])

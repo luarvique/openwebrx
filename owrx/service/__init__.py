@@ -391,6 +391,9 @@ class ServiceHandler(SdrSourceEventClient):
         elif mod == "rttyskimmer":
             from csdr.chain.toolbox import RttySkimmerDemodulator
             return RttySkimmerDemodulator(service=True)
+        elif mod == "sonde-imet54":
+            from csdr.chain.sonde import Imet54Demodulator
+            return Imet54Demodulator(service=True)
         elif mod == "sonde-rs41":
             from csdr.chain.sonde import Rs41Demodulator
             return Rs41Demodulator(service=True)
