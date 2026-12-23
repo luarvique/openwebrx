@@ -26,7 +26,6 @@ class TlsServerMixin(object):
     def __init__(self, server_address, RequestHandlerClass):
         logger.info(f"@@@ TlsServerMixin() constructor")
         self.ssl_context = None
-        self.require_tls = False
         super().__init__(server_address, RequestHandlerClass)
 
     @staticmethod
@@ -44,7 +43,6 @@ class TlsServerMixin(object):
             self.ssl_context = self.load_ssl_context(certFile, keyFile)
         # Will need ACME library and configured hostname
         elif FeatureDetector().is_available("letsencrypt") and coreConfig.get_letsencrypt_enabled():
-            self.require_tls = True
             manager = LetsEncryptManager(coreConfig, self)
             manager.start()
             return manager
@@ -56,12 +54,7 @@ class TlsServerMixin(object):
 
     def get_request(self):
         sock, addr = super().get_request()
-        ctx = self.ssl_context
-        if ctx is None:
-            if self.require_tls:
-                sock.close()
-                raise OSError("TLS certificate unavailable")
-        else:
+        if self.ssl_context is not None:
             # Handshake in the request thread; a new context affects only new connections.
             try:
                 sock = ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
