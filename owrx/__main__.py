@@ -167,11 +167,7 @@ Support and info:       https://groups.io/g/openwebrx
     try:
         # This is our HTTP server
         server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
-        server.startSsl(
-            coreConfig.get_letsencrypt_enabled(),
-            "/etc/openwebrx/key.pem",
-            "/etc/openwebrx/cert.pem"
-        )
+        server.startSsl(coreConfig.get_letsencrypt_enabled())
         # Run the server
         logger.info("Ready to serve requests.")
         server.serve_forever()

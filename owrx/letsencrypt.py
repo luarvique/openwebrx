@@ -34,9 +34,9 @@ class TlsServerMixin(object):
         return self.sslContext is not None
 
     def setSslContext(self, certFile, keyFile=None):
-        self.sslContext = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.sslContext.load_cert_chain(certFile, keyFile)
-        return self.sslContext
+        sslContext = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        sslContext.load_cert_chain(certFile, keyFile)
+        self.sslContext = sslContext
 
     def startSsl(self, managerEnabled: bool, certFile: str = "/etc/openwebrx/cert.pem", keyFile: str = "/etc/openwebrx/key.pem"):
         # Stop Let's Encrypt if requested
@@ -222,6 +222,7 @@ class LetsEncryptManager(object):
         bundle = private_key_pem + final_order.fullchain_pem.encode()
         delay = self._renewal_delay(bundle)
         self._write_file(self.certFile, bundle)
+        self.server.setSslContext(self.certFile)
         logger.info("Let's Encrypt certificate installed, serving HTTPS with the new certificate.")
         return delay
 
