@@ -1,17 +1,19 @@
 from owrx.feature import FeatureDetector
 from owrx.config.core import CoreConfig
-from owrx.config import Config
 
 import fcntl
 import logging
 import os
 import re
+import socket
 import ssl
 import sys
 import tempfile
 import threading
 
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,74 @@ DIRECTORY_URLS = {
     True: "https://acme-staging-v02.api.letsencrypt.org/directory",
     False: "https://acme-v02.api.letsencrypt.org/directory",
 }
+
+
+class HttpsRedirectHandler(BaseHTTPRequestHandler):
+    """Redirects plain HTTP requests to the same URL at https://"""
+
+    timeout = 10
+    # Public HTTPS port, None to keep the port from the Host header
+    httpsPort = None
+
+    def redirect(self):
+        match = re.fullmatch(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?", self.headers.get("Host", ""))
+        if not match:
+            self.send_error(400)
+            return
+        host, port = match.group(1), match.group(2) or ""
+        if self.httpsPort is not None:
+            port = "" if self.httpsPort == 443 else ":%d" % self.httpsPort
+        path = self.path if self.path.startswith("/") else "/"
+        # Temporary redirect, so that browsers do not remember it if SSL gets disabled
+        self.send_response(307)
+        self.send_header("Location", "https://" + host + port + path)
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    do_GET = do_HEAD = do_POST = do_DELETE = redirect
+
+    def log_message(self, format, *args):
+        logger.debug("%s - %s", self.address_string(), format % args)
+
+
+class ChallengeHandler(HttpsRedirectHandler):
+    """Answers ACME challenges, redirects everything else once SSL is ready"""
+
+    def do_GET(self):
+        validation = self.server.challenges.get(self.path)
+        if validation is not None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(validation)))
+            self.end_headers()
+            self.wfile.write(validation)
+        elif self.path.startswith("/.well-known/acme-challenge/") or not self.server.mainServer.sslReady():
+            self.send_error(404)
+        else:
+            self.httpsPort = self.server.httpsPort
+            self.redirect()
+
+    do_HEAD = do_POST = do_DELETE = do_GET
+
+
+class ChallengeServer(ThreadingMixIn, HTTPServer):
+    daemon_threads = True
+
+    def __init__(self, mainServer, port, httpsPort):
+        self.mainServer = mainServer
+        self.httpsPort = httpsPort
+        self.challenges = {}
+        # Listen on the same address family as the main server
+        self.address_family = mainServer.address_family
+        super().__init__(("::" if self.address_family == socket.AF_INET6 else "0.0.0.0", port), ChallengeHandler)
+
+    def start(self):
+        threading.Thread(target=self.serve_forever, name="ChallengeServer", daemon=True).start()
+
+    def stop(self):
+        self.shutdown()
+        self.server_close()
 
 
 class TlsServerMixin(object):
@@ -63,21 +133,28 @@ class TlsServerMixin(object):
             self.manager = None
             manager.stop()
 
-    def get_request(self):
-        sock, addr = super().get_request()
+    def finish_request(self, request, client_address):
+        # This runs in the request thread, so slow clients do not block others
         ctx = self.sslContext
-        if ctx is not None:
-            # Handshake in the request thread; a new context affects only new connections.
+        if ctx is None:
+            super().finish_request(request, client_address)
+            return
+        request.settimeout(30)
+        # TLS connections always start with a handshake record (0x16)
+        first = request.recv(1, socket.MSG_PEEK)
+        if first == b"\x16":
+            sock = ctx.wrap_socket(request, server_side=True)
             try:
-                sock = ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
-            except OSError:
-                sock.close()
-                raise
-        return sock, addr
+                super().finish_request(sock, client_address)
+            finally:
+                # wrap_socket() took over the original socket
+                self.shutdown_request(sock)
+        elif first:
+            HttpsRedirectHandler(request, client_address, self)
 
     def handle_error(self, request, client_address):
         # A failed TLS handshake or disconnected client is a normal network event.
-        if isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError)):
+        if isinstance(sys.exc_info()[1], (ssl.SSLError, ConnectionError, socket.timeout)):
             logger.debug("Connection from %s failed: %s", client_address, sys.exc_info()[1])
         else:
             super().handle_error(request, client_address)
@@ -88,7 +165,6 @@ class LetsEncryptManager(object):
 
     def __init__(self, server):
         coreConfig = CoreConfig()
-        config = Config()
         self.server = server
         self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_letsencrypt_domains()))
         for domain in self.domains:
@@ -103,6 +179,8 @@ class LetsEncryptManager(object):
         self.challengePort = coreConfig.get_letsencrypt_challenge_port()
         if not 1 <= self.challengePort <= 65535 or self.challengePort == coreConfig.get_web_port():
             raise ValueError("The ACME challenge port must be distinct from the OWRX web port and between 1 and 65535")
+        self.httpsPort = coreConfig.get_letsencrypt_https_port()
+        self.challengeServer = None
         self.renewDays = coreConfig.get_letsencrypt_renew_days()
         if self.renewDays <= 0:
             raise ValueError("Let's Encrypt renew_days must be positive")
@@ -117,6 +195,11 @@ class LetsEncryptManager(object):
         if os.stat(self.configDir).st_mode & 0o022:
             raise PermissionError("Let's Encrypt state directory must not be writable by other users")
         delay = self._load_certificate()
+        try:
+            self._start_challenge_server()
+        except OSError as e:
+            # Will try again when requesting a certificate
+            logger.error("Cannot listen on port %d for Let's Encrypt and redirects: %s", self.challengePort, e)
         if not self.server.sslReady():
             logger.info("Waiting for a Let's Encrypt certificate before serving HTTPS.")
         self.thread = threading.Thread(target=self._renewal_loop, args=(delay,), name="LetsEncryptManager", daemon=True)
@@ -126,6 +209,16 @@ class LetsEncryptManager(object):
         self.stopEvent.set()
         if self.thread is not None:
             self.thread.join(timeout=5)
+        if self.challengeServer is not None:
+            self.challengeServer.stop()
+            self.challengeServer = None
+
+    def _start_challenge_server(self):
+        if self.challengeServer is None:
+            server = ChallengeServer(self.server, self.challengePort, self.httpsPort)
+            server.start()
+            self.challengeServer = server
+        return self.challengeServer
 
     def _renewal_loop(self, delay):
         retry = RETRY_INTERVAL
@@ -177,7 +270,7 @@ class LetsEncryptManager(object):
 
     def _issue(self):
         try:
-            from acme import challenges, client as acme_client, errors, messages, standalone
+            from acme import challenges, client as acme_client, errors, messages
         except ImportError as e:
             raise RuntimeError("Let's Encrypt support requires python3-acme") from e
 
@@ -194,7 +287,7 @@ class LetsEncryptManager(object):
         private_key, private_key_pem = self._generate_private_key()
         order = client.new_order(self._build_csr(private_key, self.domains))
         pending = []
-        resources = set()
+        validations = {}
         for authzr in order.authorizations:
             if authzr.body.status == messages.STATUS_VALID:
                 continue
@@ -202,20 +295,26 @@ class LetsEncryptManager(object):
             if challb is None:
                 raise RuntimeError("CA did not offer HTTP-01 for %s" % authzr.body.identifier.value)
             response, validation = challb.response_and_validation(net.key)
-            resources.add(standalone.HTTP01RequestHandler.HTTP01Resource(challb.chall, response, validation))
+            validations[challb.chall.path] = validation.encode()
             pending.append((challb, response))
 
         challengeServer = None
         try:
             if pending:
-                challengeServer = standalone.HTTP01DualNetworkedServers(("", self.challengePort), resources)
-                challengeServer.serve_forever()
+                challengeServer = self._start_challenge_server()
+                challengeServer.challenges = validations
                 for challb, response in pending:
                     client.answer_challenge(challb, response)
             final_order = client.poll_and_finalize(order)
+        except errors.ValidationError as e:
+            for authzr in e.failed_authzrs:
+                for ch in authzr.body.challenges:
+                    if ch.error is not None:
+                        logger.error("Validation failed for %s: %s", authzr.body.identifier.value, ch.error)
+            raise
         finally:
             if challengeServer is not None:
-                challengeServer.shutdown_and_server_close()
+                challengeServer.challenges = {}
 
         if self.stopEvent.is_set():
             return 0

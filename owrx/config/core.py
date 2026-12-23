@@ -27,6 +27,7 @@ class CoreConfig(object):
             "staging": "false",
             "renew_days": "30",
             "challenge_port": "80",
+            "https_port": "",
             "config_dir": "",
         },
         "aprs": {
@@ -86,6 +87,7 @@ class CoreConfig(object):
         self.letsencrypt_staging = config.getboolean("letsencrypt", "staging")
         self.letsencrypt_renew_days = config.getint("letsencrypt", "renew_days")
         self.letsencrypt_challenge_port = config.getint("letsencrypt", "challenge_port")
+        self.letsencrypt_https_port = int(config.get("letsencrypt", "https_port") or self.web_port)
         self.letsencrypt_config_dir = config.get("letsencrypt", "config_dir") or os.path.join(self.data_directory, "letsencrypt")
 
         # Store trusted proxies in a list of string form
@@ -145,6 +147,9 @@ class CoreConfig(object):
 
     def get_letsencrypt_challenge_port(self) -> int:
         return self.letsencrypt_challenge_port
+
+    def get_letsencrypt_https_port(self) -> int:
+        return self.letsencrypt_https_port
 
     def get_letsencrypt_config_dir(self) -> str:
         return self.letsencrypt_config_dir
