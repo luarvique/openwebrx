@@ -54,7 +54,8 @@ class TlsServerMixin(object):
 
     def get_request(self):
         sock, addr = super().get_request()
-        if self.ssl_context is not None:
+        ctx = self.ssl_context
+        if ctx is not None:
             # Handshake in the request thread; a new context affects only new connections.
             try:
                 sock = ctx.wrap_socket(sock, server_side=True, do_handshake_on_connect=False)
