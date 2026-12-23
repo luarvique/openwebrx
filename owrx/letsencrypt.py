@@ -26,31 +26,37 @@ DIRECTORY_URLS = {
 class TlsServerMixin(object):
     def __init__(self, server_address, RequestHandlerClass):
         self.sslContext = None
+        self.manager = None
         super().__init__(server_address, RequestHandlerClass)
 
     def sslReady(self):
         return self.sslContext is not None
 
-    def loadSslContext(self, certFile, keyFile=None):
+    def setSslContext(self, certFile, keyFile=None):
         self.sslContext = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.sslContext.load_cert_chain(certFile, keyFile)
         return self.sslContext
 
-    def setupSsl(self, managerEnabled: bool, keyFile="/etc/openwebrx/key.pem", certFile="/etc/openwebrx/cert.pem"):
+    def startSsl(self, managerEnabled: bool, keyFile: str = "/etc/openwebrx/key.pem", certFile: str = "/etc/openwebrx/cert.pem"):
         # Manually installed certificates always take precedence
-        if os.path.isfile(keyFile) and os.path.isfile(certFile):
+        if keyFile and certFile and os.path.isfile(keyFile) and os.path.isfile(certFile):
             logger.info("Found SSL certificate, using https:// protocol.")
-            self.loadSslContext(certFile, keyFile)
+            self.setSslContext(certFile, keyFile)
         # Will need ACME library and configured hostname
         elif managerEnabled and FeatureDetector().is_available("letsencrypt"):
-            manager = LetsEncryptManager(self)
-            manager.start()
-            return manager
+            logger.info("Using https:// protocol once Let's Encrypt certificate is available.")
+            self.manager = LetsEncryptManager(self)
+            self.manager.start()
         # Regular path does not use SSL
         else:
             logger.info("No SSL certificate, using http:// protocol.")
             logger.info("To enable https://, supply SSL certificate:\n    %s\n    %s", certFile, keyFile)
-        return None
+
+    def stopSsl(self):
+        manager = self.manager
+        if manager is not None:
+            self.manager = None
+            manager.stop()
 
     def get_request(self):
         sock, addr = super().get_request()
@@ -155,7 +161,7 @@ class LetsEncryptManager(object):
             os.chmod(self.certFile, 0o600)
             with open(self.certFile, "rb") as f:
                 delay = self._renewal_delay(f.read())
-            self.server.loadSslContext(self.certFile)
+            self.server.setSslContext(self.certFile)
             return delay
         except FileNotFoundError:
             return 0
@@ -210,7 +216,7 @@ class LetsEncryptManager(object):
         bundle = private_key_pem + final_order.fullchain_pem.encode()
         delay = self._renewal_delay(bundle)
         # Validate the new key and chain before replacing the old pair or TLS context.
-        self._write_file(self.certFile, bundle, self.server.loadSslContext)
+        self._write_file(self.certFile, bundle, self.server.setSslContext)
         logger.info("Let's Encrypt certificate installed, serving HTTPS with the new certificate.")
         return delay
 

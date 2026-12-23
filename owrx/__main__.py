@@ -164,19 +164,22 @@ Support and info:       https://groups.io/g/openwebrx
     # Report server started
     reportServerState("ServerStarted")
 
-    sslManager = None
     try:
         # This is our HTTP server
         server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
-        sslManager = server.setupSsl(coreConfig.get_letsencrypt_enabled())
+        server.startSsl(
+            coreConfig.get_letsencrypt_enabled(),
+            "/etc/openwebrx/key.pem",
+            "/etc/openwebrx/cert.pem"
+        )
         # Run the server
         logger.info("Ready to serve requests.")
         server.serve_forever()
     except SignalException:
         pass
     finally:
-        if sslManager is not None:
-            sslManager.stop()
+        if server is not None:
+            server.stopSsl()
 
     WebSocketConnection.closeAll()
     Markers.stop()
