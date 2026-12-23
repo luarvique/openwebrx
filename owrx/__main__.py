@@ -164,6 +164,7 @@ Support and info:       https://groups.io/g/openwebrx
     # Report server started
     reportServerState("ServerStarted")
 
+    server = None
     try:
         # This is our HTTP server
         server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
