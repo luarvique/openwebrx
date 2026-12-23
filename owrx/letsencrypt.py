@@ -27,7 +27,9 @@ class TlsServerMixin(object):
         logger.info(f"@@@ TlsServerMixin() constructor")
         self.ssl_context = None
         self.require_tls = False
+        super().__init__(server_address, RequestHandlerClass)
 
+    @staticmethod
     def load_ssl_context(certFile, keyFile=None):
         logger.info(f"@@@ load_ssl_context({certFile}, {keyFile})")
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
