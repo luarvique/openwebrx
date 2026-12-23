@@ -1,4 +1,5 @@
 from owrx.feature import FeatureDetector
+from owrx.config.core import CoreConfig
 
 import fcntl
 import logging
@@ -24,26 +25,25 @@ DIRECTORY_URLS = {
 
 class TlsServerMixin(object):
     def __init__(self, server_address, RequestHandlerClass):
-        logger.info(f"@@@ TlsServerMixin() constructor")
-        self.ssl_context = None
+        self.sslContext = None
         super().__init__(server_address, RequestHandlerClass)
 
-    @staticmethod
-    def load_ssl_context(certFile, keyFile=None):
-        logger.info(f"@@@ load_ssl_context({certFile}, {keyFile})")
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(certFile, keyFile)
-        return ctx
+    def sslReady(self):
+        return self.sslContext is not None
 
-    def setup_ssl(self, coreConfig, keyFile="/etc/openwebrx/key.pem", certFile="/etc/openwebrx/cert.pem"):
-        logger.info(f"@@@ setup_ssl({certFile}, {keyFile})")
+    def loadSslContext(self, certFile, keyFile=None):
+        self.sslContext = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.sslContext.load_cert_chain(certFile, keyFile)
+        return self.sslContext
+
+    def setupSsl(self, managerEnabled: bool, keyFile="/etc/openwebrx/key.pem", certFile="/etc/openwebrx/cert.pem"):
         # Manually installed certificates always take precedence
         if os.path.isfile(keyFile) and os.path.isfile(certFile):
             logger.info("Found SSL certificate, using https:// protocol.")
-            self.ssl_context = self.load_ssl_context(certFile, keyFile)
+            self.loadSslContext(certFile, keyFile)
         # Will need ACME library and configured hostname
-        elif FeatureDetector().is_available("letsencrypt") and coreConfig.get_letsencrypt_enabled():
-            manager = LetsEncryptManager(coreConfig, self)
+        elif managerEnabled and FeatureDetector().is_available("letsencrypt"):
+            manager = LetsEncryptManager(self)
             manager.start()
             return manager
         # Regular path does not use SSL
@@ -54,7 +54,7 @@ class TlsServerMixin(object):
 
     def get_request(self):
         sock, addr = super().get_request()
-        ctx = self.ssl_context
+        ctx = self.sslContext
         if ctx is not None:
             # Handshake in the request thread; a new context affects only new connections.
             try:
@@ -75,8 +75,8 @@ class TlsServerMixin(object):
 class LetsEncryptManager(object):
     """Automatically obtains and renews Let's Encrypt certificates (HTTP-01)."""
 
-    def __init__(self, coreConfig, server):
-        logger.info(f"@@@ LetsEncryptManager() constructor")
+    def __init__(self, server):
+        coreConfig = CoreConfig()
         self.server = server
         self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_letsencrypt_domains()))
         for domain in self.domains:
@@ -101,12 +101,11 @@ class LetsEncryptManager(object):
         self.thread = None
 
     def start(self):
-        logger.info(f"@@@ LetsEncryptManager() start")
         os.makedirs(self.configDir, mode=0o700, exist_ok=True)
         if os.stat(self.configDir).st_mode & 0o022:
             raise PermissionError("Let's Encrypt state directory must not be writable by other users")
         delay = self._load_certificate()
-        if self.server.ssl_context is None:
+        if not self.server.sslReady():
             logger.info("Waiting for a Let's Encrypt certificate before serving HTTPS.")
         self.thread = threading.Thread(target=self._renewal_loop, args=(delay,), name="LetsEncryptManager", daemon=True)
         self.thread.start()
@@ -156,7 +155,7 @@ class LetsEncryptManager(object):
             os.chmod(self.certFile, 0o600)
             with open(self.certFile, "rb") as f:
                 delay = self._renewal_delay(f.read())
-            self.server.ssl_context = self.server.load_ssl_context(self.certFile)
+            self.server.loadSslContext(self.certFile)
             return delay
         except FileNotFoundError:
             return 0
@@ -211,7 +210,7 @@ class LetsEncryptManager(object):
         bundle = private_key_pem + final_order.fullchain_pem.encode()
         delay = self._renewal_delay(bundle)
         # Validate the new key and chain before replacing the old pair or TLS context.
-        self.server.ssl_context = self._write_file(self.certFile, bundle, self.server.load_ssl_context)
+        self._write_file(self.certFile, bundle, self.server.loadSslContext)
         logger.info("Let's Encrypt certificate installed, serving HTTPS with the new certificate.")
         return delay
 
