@@ -38,15 +38,19 @@ class TlsServerMixin(object):
         return self.sslContext
 
     def startSsl(self, managerEnabled: bool, keyFile: str = "/etc/openwebrx/key.pem", certFile: str = "/etc/openwebrx/cert.pem"):
+        # Stop Let's Encrypt if requested
+        if not managerEnabled:
+            self.stopSsl()
         # Manually installed certificates always take precedence
         if keyFile and certFile and os.path.isfile(keyFile) and os.path.isfile(certFile):
             logger.info("Found SSL certificate, using https:// protocol.")
             self.setSslContext(certFile, keyFile)
         # Will need ACME library and configured hostname
         elif managerEnabled and FeatureDetector().is_available("letsencrypt"):
-            logger.info("Using https:// protocol once Let's Encrypt certificate is available.")
-            self.manager = LetsEncryptManager(self)
-            self.manager.start()
+            logger.info("Using https:// once Let's Encrypt certificate is available.")
+            if not self.manager:
+                self.manager = LetsEncryptManager(self)
+                self.manager.start()
         # Regular path does not use SSL
         else:
             logger.info("No SSL certificate, using http:// protocol.")
