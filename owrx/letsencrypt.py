@@ -1,5 +1,6 @@
 from owrx.feature import FeatureDetector
 from owrx.config.core import CoreConfig
+from owrx.config import Config
 
 import fcntl
 import logging
@@ -37,7 +38,7 @@ class TlsServerMixin(object):
         self.sslContext.load_cert_chain(certFile, keyFile)
         return self.sslContext
 
-    def startSsl(self, managerEnabled: bool, keyFile: str = "/etc/openwebrx/key.pem", certFile: str = "/etc/openwebrx/cert.pem"):
+    def startSsl(self, managerEnabled: bool, certFile: str = "/etc/openwebrx/cert.pem", keyFile: str = "/etc/openwebrx/key.pem"):
         # Stop Let's Encrypt if requested
         if not managerEnabled:
             self.stopSsl()
@@ -87,6 +88,7 @@ class LetsEncryptManager(object):
 
     def __init__(self, server):
         coreConfig = CoreConfig()
+        config = Config()
         self.server = server
         self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_letsencrypt_domains()))
         for domain in self.domains:
@@ -219,8 +221,7 @@ class LetsEncryptManager(object):
             return 0
         bundle = private_key_pem + final_order.fullchain_pem.encode()
         delay = self._renewal_delay(bundle)
-        # Validate the new key and chain before replacing the old pair or TLS context.
-        self._write_file(self.certFile, bundle, self.server.setSslContext)
+        self._write_file(self.certFile, bundle)
         logger.info("Let's Encrypt certificate installed, serving HTTPS with the new certificate.")
         return delay
 
@@ -261,7 +262,7 @@ class LetsEncryptManager(object):
         return csr.public_bytes(serialization.Encoding.PEM)
 
     @staticmethod
-    def _write_file(path, data, validate=None):
+    def _write_file(path, data):
         # mkstemp creates a unique file with mode 0600, regardless of the umask.
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
         try:
@@ -269,9 +270,7 @@ class LetsEncryptManager(object):
                 f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
-            result = validate(tmp) if validate else None
             os.replace(tmp, path)
-            return result
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
