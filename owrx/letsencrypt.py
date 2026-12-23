@@ -1,3 +1,5 @@
+from owrx.feature import FeatureDetector
+
 import fcntl
 import logging
 import os
@@ -6,6 +8,7 @@ import ssl
 import sys
 import tempfile
 import threading
+
 from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
@@ -20,25 +23,30 @@ DIRECTORY_URLS = {
 
 
 class TlsServerMixin(object):
-    def __init__(self):
+    def __init__(self, server_address, RequestHandlerClass):
+        logger.info(f"@@@ TlsServerMixin() constructor")
         self.ssl_context = None
         self.require_tls = False
 
     def load_ssl_context(certFile, keyFile=None):
+        logger.info(f"@@@ load_ssl_context({certFile}, {keyFile})")
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(certFile, keyFile)
         return ctx
 
     def setup_ssl(self, coreConfig, keyFile="/etc/openwebrx/key.pem", certFile="/etc/openwebrx/cert.pem"):
-        # Manually installed certificates always take precedence.
+        logger.info(f"@@@ setup_ssl({certFile}, {keyFile})")
+        # Manually installed certificates always take precedence
         if os.path.isfile(keyFile) and os.path.isfile(certFile):
             logger.info("Found SSL certificate, using https:// protocol.")
             self.ssl_context = self.load_ssl_context(certFile, keyFile)
-        elif coreConfig.get_letsencrypt_enabled():
+        # Will need ACME library and configured hostname
+        elif FeatureDetector().is_available("letsencrypt") and coreConfig.get_letsencrypt_enabled():
             self.require_tls = True
-            manager = LetsEncryptManager(coreConfig, server)
+            manager = LetsEncryptManager(coreConfig, self)
             manager.start()
             return manager
+        # Regular path does not use SSL
         else:
             logger.info("No SSL certificate, using http:// protocol.")
             logger.info("To enable https://, supply SSL certificate:\n    %s\n    %s", certFile, keyFile)
@@ -72,6 +80,7 @@ class LetsEncryptManager(object):
     """Automatically obtains and renews Let's Encrypt certificates (HTTP-01)."""
 
     def __init__(self, coreConfig, server):
+        logger.info(f"@@@ LetsEncryptManager() constructor")
         self.server = server
         self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_letsencrypt_domains()))
         for domain in self.domains:
@@ -96,6 +105,7 @@ class LetsEncryptManager(object):
         self.thread = None
 
     def start(self):
+        logger.info(f"@@@ LetsEncryptManager() start")
         os.makedirs(self.configDir, mode=0o700, exist_ok=True)
         if os.stat(self.configDir).st_mode & 0o022:
             raise PermissionError("Let's Encrypt state directory must not be writable by other users")
