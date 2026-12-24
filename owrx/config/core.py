@@ -82,13 +82,13 @@ class CoreConfig(object):
         self.aprs_symbols_path = config.get("aprs", "symbols_path")
         self.temperature_sensor = config.get("core", "temperature_sensor")
 
-        self.letsencrypt_domains = [d.strip() for d in config.get("letsencrypt", "domains").split(",") if d.strip()]
-        self.letsencrypt_email = config.get("letsencrypt", "email", fallback=None) or None
-        self.letsencrypt_staging = config.getboolean("letsencrypt", "staging")
-        self.letsencrypt_renew_days = config.getint("letsencrypt", "renew_days")
-        self.letsencrypt_challenge_port = config.getint("letsencrypt", "challenge_port")
-        self.letsencrypt_https_port = int(config.get("letsencrypt", "https_port") or self.web_port)
-        self.letsencrypt_config_dir = config.get("letsencrypt", "config_dir") or os.path.join(self.data_directory, "letsencrypt")
+        self.le_domains = [d.strip() for d in config.get("letsencrypt", "domains").split(",") if d.strip()]
+        self.le_email = config.get("letsencrypt", "email", fallback=None) or None
+        self.le_staging = config.getboolean("letsencrypt", "staging")
+        self.le_renew_days = config.getint("letsencrypt", "renew_days")
+        self.le_challenge_port = config.getint("letsencrypt", "challenge_port")
+        self.le_https_port = int(config.get("letsencrypt", "https_port") or self.web_port)
+        self.le_config_dir = config.get("letsencrypt", "config_dir") or os.path.join(self.data_directory, "letsencrypt")
 
         # Store trusted proxies in a list of string form
         if self.web_trusted_proxies is not None:
@@ -130,26 +130,26 @@ class CoreConfig(object):
     def get_temperature_sensor(self):
         return self.temperature_sensor
 
-    def get_letsencrypt_enabled(self) -> bool:
-        return len(self.letsencrypt_domains) > 0
+    def get_le_enabled(self) -> bool:
+        return len(self.le_domains) > 0
 
-    def get_letsencrypt_domains(self) -> List[str]:
-        return self.letsencrypt_domains
+    def get_le_domains(self) -> List[str]:
+        return self.le_domains
 
-    def get_letsencrypt_email(self) -> Optional[str]:
-        return self.letsencrypt_email
+    def get_le_email(self) -> Optional[str]:
+        return self.le_email
 
-    def get_letsencrypt_staging(self) -> bool:
-        return self.letsencrypt_staging
+    def get_le_staging(self) -> bool:
+        return self.le_staging
 
-    def get_letsencrypt_renew_days(self) -> int:
-        return self.letsencrypt_renew_days
+    def get_le_renew_days(self) -> int:
+        return self.le_renew_days
 
-    def get_letsencrypt_challenge_port(self) -> int:
-        return self.letsencrypt_challenge_port
+    def get_le_challenge_port(self) -> int:
+        return self.le_challenge_port
 
-    def get_letsencrypt_https_port(self) -> int:
-        return self.letsencrypt_https_port
+    def get_le_https_port(self) -> int:
+        return self.le_https_port
 
-    def get_letsencrypt_config_dir(self) -> str:
-        return self.letsencrypt_config_dir
+    def get_le_config_dir(self) -> str:
+        return self.le_config_dir

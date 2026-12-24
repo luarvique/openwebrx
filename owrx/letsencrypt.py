@@ -27,12 +27,15 @@ DIRECTORY_URLS = {
 
 
 class HttpsRedirectHandler(BaseHTTPRequestHandler):
-    """Redirects plain HTTP requests to the same URL at https://"""
-
-    timeout = 10
     # Public HTTPS port, None to keep the port from the Host header
     httpsPort = None
+    timeout = 10
 
+    # Everything goes through redirection
+    do_GET = do_HEAD = do_POST = do_DELETE = redirect
+
+    # Answer ACME challenges, redirect everything else to the
+    # https:// URL once SSL becomes ready
     def redirect(self):
         match = re.fullmatch(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?", self.headers.get("Host", ""))
         if not match:
@@ -49,15 +52,16 @@ class HttpsRedirectHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
 
-    do_GET = do_HEAD = do_POST = do_DELETE = redirect
-
     def log_message(self, format, *args):
         logger.debug("%s - %s", self.address_string(), format % args)
 
 
 class ChallengeHandler(HttpsRedirectHandler):
-    """Answers ACME challenges, redirects everything else once SSL is ready"""
+    # Everything goes through redirection
+    do_HEAD = do_POST = do_DELETE = do_GET
 
+    # Answer ACME challenges, redirect everything else to the
+    # https:// URL once SSL becomes ready
     def do_GET(self):
         validation = self.server.challenges.get(self.path)
         if validation is not None:
@@ -72,9 +76,11 @@ class ChallengeHandler(HttpsRedirectHandler):
             self.httpsPort = self.server.httpsPort
             self.redirect()
 
-    do_HEAD = do_POST = do_DELETE = do_GET
 
-
+#
+# This server runs on port :80, answers Let's Encrypt challenge
+# requests, redirects everything else to the main server.
+#
 class ChallengeServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
@@ -94,6 +100,9 @@ class ChallengeServer(ThreadingMixIn, HTTPServer):
         self.server_close()
 
 
+#
+# This mixin works with the main web server, adding SSL capabilities.
+#
 class TlsServerMixin(object):
     def __init__(self, server_address, RequestHandlerClass):
         self.sslContext = None
@@ -166,7 +175,7 @@ class LetsEncryptManager(object):
     def __init__(self, server):
         coreConfig = CoreConfig()
         self.server = server
-        self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_letsencrypt_domains()))
+        self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_le_domains()))
         for domain in self.domains:
             if len(domain) > 253 or "." not in domain or re.fullmatch(r"[0-9.]+", domain) or not all(
                 re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", label) for label in domain.split(".")
@@ -174,17 +183,17 @@ class LetsEncryptManager(object):
                 raise ValueError("Invalid Let's Encrypt DNS name: %s" % domain)
         if not self.domains:
             raise ValueError("No Let's Encrypt domains configured")
-        self.email = coreConfig.get_letsencrypt_email()
-        self.staging = coreConfig.get_letsencrypt_staging()
-        self.challengePort = coreConfig.get_letsencrypt_challenge_port()
+        self.email = coreConfig.get_le_email()
+        self.staging = coreConfig.get_le_staging()
+        self.challengePort = coreConfig.get_le_challenge_port()
         if not 1 <= self.challengePort <= 65535 or self.challengePort == coreConfig.get_web_port():
             raise ValueError("The ACME challenge port must be distinct from the OWRX web port and between 1 and 65535")
-        self.httpsPort = coreConfig.get_letsencrypt_https_port()
+        self.httpsPort = coreConfig.get_le_https_port()
         self.challengeServer = None
-        self.renewDays = coreConfig.get_letsencrypt_renew_days()
+        self.renewDays = coreConfig.get_le_renew_days()
         if self.renewDays <= 0:
             raise ValueError("Let's Encrypt renew_days must be positive")
-        self.configDir = coreConfig.get_letsencrypt_config_dir()
+        self.configDir = coreConfig.get_le_config_dir()
         # Never load a staging certificate when using the production CA, or vice versa.
         self.certFile = os.path.join(self.configDir, "staging.pem" if self.staging else "certificate.pem")
         self.stopEvent = threading.Event()
