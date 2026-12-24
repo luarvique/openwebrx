@@ -31,8 +31,7 @@ class HttpsRedirectHandler(BaseHTTPRequestHandler):
     httpsPort = None
     timeout = 10
 
-    # Answer ACME challenges, redirect everything else to the
-    # https:// URL once SSL becomes ready
+    # Redirect everything to the https:// URL once SSL becomes ready
     def redirect(self):
         match = re.fullmatch(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?", self.headers.get("Host", ""))
         if not match:
@@ -169,9 +168,10 @@ class TlsServerMixin(object):
             super().handle_error(request, client_address)
 
 
+#
+# Automatically obtains and renews Let's Encrypt certificates (HTTP-01).
+#
 class LetsEncryptManager(object):
-    """Automatically obtains and renews Let's Encrypt certificates (HTTP-01)."""
-
     def __init__(self, server):
         self.server = server
         self.challengeServer = None
@@ -180,7 +180,7 @@ class LetsEncryptManager(object):
 
         coreConfig = CoreConfig()
         self.configDir = coreConfig.get_le_config_dir()
-        self.httpsPort = coreConfig.get_le_https_port()
+        self.httpsPort = coreConfig.get_web_port()
         self.staging = coreConfig.get_le_staging()
         self.email = coreConfig.get_le_email()
 
