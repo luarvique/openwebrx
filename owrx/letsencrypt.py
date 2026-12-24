@@ -173,8 +173,20 @@ class LetsEncryptManager(object):
     """Automatically obtains and renews Let's Encrypt certificates (HTTP-01)."""
 
     def __init__(self, server):
-        coreConfig = CoreConfig()
         self.server = server
+        self.challengeServer = None
+        self.stopEvent = threading.Event()
+        self.thread = None
+
+        coreConfig = CoreConfig()
+        self.configDir = coreConfig.get_le_config_dir()
+        self.httpsPort = coreConfig.get_le_https_port()
+        self.staging = coreConfig.get_le_staging()
+        self.email = coreConfig.get_le_email()
+
+        # Never load a staging certificate when using the production CA, or vice versa.
+        self.certFile = os.path.join(self.configDir, "staging.pem" if self.staging else "certificate.pem")
+
         self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_le_domains()))
         for domain in self.domains:
             if len(domain) > 253 or "." not in domain or re.fullmatch(r"[0-9.]+", domain) or not all(
@@ -183,34 +195,35 @@ class LetsEncryptManager(object):
                 raise ValueError("Invalid Let's Encrypt DNS name: %s" % domain)
         if not self.domains:
             raise ValueError("No Let's Encrypt domains configured")
-        self.email = coreConfig.get_le_email()
-        self.staging = coreConfig.get_le_staging()
+
         self.challengePort = coreConfig.get_le_challenge_port()
         if not 1 <= self.challengePort <= 65535 or self.challengePort == coreConfig.get_web_port():
             raise ValueError("The ACME challenge port must be distinct from the OWRX web port and between 1 and 65535")
-        self.httpsPort = coreConfig.get_le_https_port()
-        self.challengeServer = None
+
         self.renewDays = coreConfig.get_le_renew_days()
         if self.renewDays <= 0:
             raise ValueError("Let's Encrypt renew_days must be positive")
-        self.configDir = coreConfig.get_le_config_dir()
-        # Never load a staging certificate when using the production CA, or vice versa.
-        self.certFile = os.path.join(self.configDir, "staging.pem" if self.staging else "certificate.pem")
-        self.stopEvent = threading.Event()
-        self.thread = None
 
     def start(self):
         os.makedirs(self.configDir, mode=0o700, exist_ok=True)
         if os.stat(self.configDir).st_mode & 0o022:
             raise PermissionError("Let's Encrypt state directory must not be writable by other users")
+
+        # Try loading existing certificate
         delay = self._load_certificate()
+
+        # This server will answer ACME challenges and redirect all
+        # other traffic to our regular https:// port
         try:
             self._start_challenge_server()
         except OSError as e:
             # Will try again when requesting a certificate
             logger.error("Cannot listen on port %d for Let's Encrypt and redirects: %s", self.challengePort, e)
+
         if not self.server.sslReady():
             logger.info("Waiting for a Let's Encrypt certificate before serving HTTPS.")
+
+        # Start certificate renewal thread
         self.thread = threading.Thread(target=self._renewal_loop, args=(delay,), name="LetsEncryptManager", daemon=True)
         self.thread.start()
 
