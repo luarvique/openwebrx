@@ -31,9 +31,6 @@ class HttpsRedirectHandler(BaseHTTPRequestHandler):
     httpsPort = None
     timeout = 10
 
-    # Everything goes through redirection
-    do_GET = do_HEAD = do_POST = do_DELETE = redirect
-
     # Answer ACME challenges, redirect everything else to the
     # https:// URL once SSL becomes ready
     def redirect(self):
@@ -55,14 +52,14 @@ class HttpsRedirectHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         logger.debug("%s - %s", self.address_string(), format % args)
 
+    # Everything goes through redirection
+    do_GET = do_HEAD = do_POST = do_DELETE = redirect
+
 
 class ChallengeHandler(HttpsRedirectHandler):
-    # Everything goes through redirection
-    do_HEAD = do_POST = do_DELETE = do_GET
-
     # Answer ACME challenges, redirect everything else to the
     # https:// URL once SSL becomes ready
-    def do_GET(self):
+    def challenge(self):
         validation = self.server.challenges.get(self.path)
         if validation is not None:
             self.send_response(200)
@@ -75,6 +72,9 @@ class ChallengeHandler(HttpsRedirectHandler):
         else:
             self.httpsPort = self.server.httpsPort
             self.redirect()
+
+    # Everything goes through redirection
+    do_GET = do_HEAD = do_POST = do_DELETE = challenge
 
 
 #
