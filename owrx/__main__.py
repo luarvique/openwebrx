@@ -40,6 +40,18 @@ class ThreadedHttpServer(ThreadingMixIn, HTTPServer):
             self.address_family = socket.AF_INET6
         super().__init__((bind_address, web_port), RequestHandlerClass)
 
+    def finish_request(self, request, client_address):
+        if isinstance(request, ssl.SSLSocket):
+            timeout = request.gettimeout()
+            request.settimeout(5)
+            try:
+                request.do_handshake()
+            except (ssl.SSLError, socket.timeout):
+                # ThreadingMixIn shuts down the connection after this returns.
+                return
+            request.settimeout(timeout)
+        super().finish_request(request, client_address)
+
 
 class SignalException(Exception):
     pass
@@ -175,7 +187,7 @@ Support and info:       https://groups.io/g/openwebrx
         if os.path.isfile(keyFile) and os.path.isfile(certFile):
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.load_cert_chain(certFile, keyFile)
-            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+            server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
             logger.info("Found SSL certificate, using https:// protocol.")
         else:
             logger.info("No SSL certificate, using http:// protocol.")
