@@ -277,13 +277,9 @@ class Router(object):
     def _setBannedAgents(self, banned: Union[str, None]):
         # clean comma-separated list of banned agent strings
         # and convert it to a regular expression
-        if not banned:
-            self.bannedAgents = None
-        else:
-            self.bannedAgents = re.compile("|".join(
-                re.sub(r"[^a-zA-Z0-9@_\-]", "", x).strip()
-                for x in banned.split(",")
-            ))
+        agents = [re.sub(r"[^a-zA-Z0-9@_\-]", "", x) for x in (banned or "").split(",")]
+        agents = [x for x in agents if x]
+        self.bannedAgents = re.compile("|".join(agents)) if agents else None
 
     def _setBannedNets(self, banned: Union[str, None]):
         # clean comma-separated list of banned IP patterns
