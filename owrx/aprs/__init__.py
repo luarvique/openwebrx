@@ -81,14 +81,15 @@ class Ax25Parser(PickleModule):
 
 
 class WeatherMapping(object):
-    def __init__(self, char, key, length, scale=None):
+    def __init__(self, char, key, length, scale=None, mustFollow=None):
         self.char = char
         self.key = key
         self.length = length
         self.scale = scale
+        self.mustFollow = mustFollow
 
-    def matches(self, input):
-        return self.char == input[0] and len(input) > self.length
+    def matches(self, input, previous):
+        return self.char == input[0] and len(input) > self.length and self.mustFollow in (None, previous)
 
     def updateWeather(self, weather, input):
         def deepApply(obj, key, v):
@@ -114,7 +115,7 @@ class WeatherMapping(object):
 class WeatherParser(object):
     mappings = [
         WeatherMapping("c", "wind.direction", 3),
-        WeatherMapping("s", "wind.speed", 3, lambda x: x * milesToKilometers),
+        WeatherMapping("s", "wind.speed", 3, lambda x: x * milesToKilometers, mustFollow="c"),
         WeatherMapping("g", "wind.gust", 3, lambda x: x * milesToKilometers),
         WeatherMapping("t", "temperature", 3, fahrenheitToCelsius),
         WeatherMapping("r", "rain.hour", 3, lambda x: x / 100 * inchesToMilimeters),
@@ -122,7 +123,7 @@ class WeatherParser(object):
         WeatherMapping("P", "rain.sincemidnight", 3, lambda x: x / 100 * inchesToMilimeters),
         WeatherMapping("h", "humidity", 2, lambda x: 100 if x == 0 else x),
         WeatherMapping("b", "barometricpressure", 5, lambda x: x / 10),
-        WeatherMapping("s", "snowfall", 3, lambda x: x * 25.4),
+        WeatherMapping("s", "snowfall", 3, lambda x: x * 2.54),
     ]
 
     def __init__(self, data, weather=None):
@@ -131,10 +132,12 @@ class WeatherParser(object):
 
     def getWeather(self):
         doWork = True
+        previous = None
         weather = self.weather
         while doWork:
-            mapping = next((m for m in WeatherParser.mappings if m.matches(self.data)), None)
+            mapping = next((m for m in WeatherParser.mappings if m.matches(self.data, previous)), None)
             if mapping:
+                previous = mapping.char
                 (weather, remain) = mapping.updateWeather(weather, self.data)
                 self.data = remain
                 doWork = len(self.data) > 0
