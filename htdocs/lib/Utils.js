@@ -194,8 +194,7 @@ Utils.HHMMSS = function(t, local = false) {
 Utils.latLon = function(latlon) {
     if (!latlon.lat || !latlon.lon) return '';
 
-    return
-      Math.abs(latlon.lat).toFixed(3) + (latlon.lat >= 0.0? '&deg;N, ':'&deg;S, ')
+    return Math.abs(latlon.lat).toFixed(3) + (latlon.lat >= 0.0? '&deg;N, ':'&deg;S, ')
     + Math.abs(latlon.lon).toFixed(3) + (latlon.lon >= 0.0? '&deg;E':'&deg;W');
 };
 
