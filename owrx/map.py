@@ -105,7 +105,7 @@ class Map(object):
         # if we get an external timestamp, make sure it's not already expired
         if timestamp is None:
             timestamp = datetime.now(timezone.utc)
-        elif datetime.now(timezone.utc) - loc.getTTL() > timestamp:
+        elif datetime.now(timezone.utc) - Location().getTTL() > timestamp:
             return
 
         max_calls = Config.get()["map_max_calls"]
