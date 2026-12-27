@@ -132,8 +132,9 @@ class TlsServerMixin(object):
         elif managerEnabled:
             try:
                 if self.manager is None:
-                    self.manager = LetsEncryptManager(self)
-                    self.manager.start()
+                    manager = LetsEncryptManager(self)
+                    manager.start()
+                    self.manager = manager
                 logger.info("Using https:// once Let's Encrypt certificate is available.")
             except Exception as e:
                 logger.error("Using http:// since Let's Encrypt failed: %s", e)
