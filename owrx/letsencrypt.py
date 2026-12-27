@@ -1,5 +1,6 @@
 from owrx.feature import FeatureDetector
 from owrx.config.core import CoreConfig
+from owrx.config import Config
 
 import fcntl
 import logging
@@ -31,7 +32,8 @@ class HttpsRedirectHandler(BaseHTTPRequestHandler):
     httpsPort = None
     timeout = 10
 
-    # Redirect everything to the https:// URL once SSL becomes ready
+    # Answer ACME challenges, redirect everything else to the
+    # https:// URL once SSL becomes ready
     def redirect(self):
         match = re.fullmatch(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?", self.headers.get("Host", ""))
         if not match:
@@ -126,10 +128,13 @@ class TlsServerMixin(object):
             self.setSslContext(certFile, keyFile)
         # Will need ACME library and configured hostname
         elif managerEnabled and FeatureDetector().is_available("letsencrypt"):
-            logger.info("Using https:// once Let's Encrypt certificate is available.")
             if not self.manager:
-                self.manager = LetsEncryptManager(self)
-                self.manager.start()
+                try:
+                    self.manager = LetsEncryptManager(self)
+                    self.manager.start()
+                    logger.info("Using https:// once Let's Encrypt certificate is available.")
+                except Exception as e:
+                    logger.error("Using http:// since Let's Encrypt failed: %s", e)
         # Regular path does not use SSL
         else:
             logger.info("No SSL certificate, using http:// protocol.")
@@ -168,39 +173,41 @@ class TlsServerMixin(object):
             super().handle_error(request, client_address)
 
 
-#
-# Automatically obtains and renews Let's Encrypt certificates (HTTP-01).
-#
 class LetsEncryptManager(object):
+    """Automatically obtains and renews Let's Encrypt certificates (HTTP-01)."""
+
     def __init__(self, server):
         self.server = server
-        self.challengeServer = None
-        self.stopEvent = threading.Event()
         self.thread = None
+        self.stopEvent = threading.Event()
+        self.challengeServer = None
 
         coreConfig = CoreConfig()
-        self.configDir = coreConfig.get_le_config_dir()
-        self.httpsPort = coreConfig.get_web_port()
-        self.staging = coreConfig.get_le_staging()
-        self.email = coreConfig.get_le_email()
-
-        # Never load a staging certificate when using the production CA, or vice versa.
-        self.certFile = os.path.join(self.configDir, "staging.pem" if self.staging else "certificate.pem")
-
         self.domains = sorted(set(d.lower().rstrip(".") for d in coreConfig.get_le_domains()))
+        self.configDir = os.path.join(coreConfig.get_data_directory(), "letsencrypt")
+        self.staging = coreConfig.get_le_staging()
+        self.challengePort = coreConfig.get_le_challenge_port()
+        self.httpsPort = coreConfig.get_le_https_port()
+        self.renewDays = coreConfig.get_le_renew_days()
+        # Never load a staging certificate when using the production CA, or vice versa
+        self.certFile = os.path.join(self.configDir, "staging.pem" if self.staging else "certificate.pem")
+        # Must have at least one domain
+        if not self.domains:
+            raise ValueError("No Let's Encrypt domains configured")
+        # All domains must be valid
         for domain in self.domains:
             if len(domain) > 253 or "." not in domain or re.fullmatch(r"[0-9.]+", domain) or not all(
                 re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?", label) for label in domain.split(".")
             ):
                 raise ValueError("Invalid Let's Encrypt DNS name: %s" % domain)
-        if not self.domains:
-            raise ValueError("No Let's Encrypt domains configured")
-
-        self.challengePort = coreConfig.get_le_challenge_port()
-        if not 1 <= self.challengePort <= 65535 or self.challengePort == coreConfig.get_web_port():
-            raise ValueError("The ACME challenge port must be distinct from the OWRX web port and between 1 and 65535")
-
-        self.renewDays = coreConfig.get_le_renew_days()
+        # Must have valid ACME challenge port
+        if not 1 <= self.challengePort <= 65535:
+            raise ValueError("ACME challenge port %d is outside 1..65535 range" % self.challengePort)
+        if self.challengePort == coreConfig.get_web_port():
+            raise ValueError("ACME challenge port %d is same as OpenWebRX port" % self.challengePort)
+        if self.challengePort == self.httpsPort:
+            raise ValueError("ACME challenge port %d is same as https:// redirect port" % self.httpsPort)
+        # Must have valid renew period
         if self.renewDays <= 0:
             raise ValueError("Let's Encrypt renew_days must be positive")
 
@@ -208,22 +215,14 @@ class LetsEncryptManager(object):
         os.makedirs(self.configDir, mode=0o700, exist_ok=True)
         if os.stat(self.configDir).st_mode & 0o022:
             raise PermissionError("Let's Encrypt state directory must not be writable by other users")
-
-        # Try loading existing certificate
         delay = self._load_certificate()
-
-        # This server will answer ACME challenges and redirect all
-        # other traffic to our regular https:// port
         try:
             self._start_challenge_server()
-        except OSError as e:
+        except Exception as e:
             # Will try again when requesting a certificate
             logger.error("Cannot listen on port %d for Let's Encrypt and redirects: %s", self.challengePort, e)
-
         if not self.server.sslReady():
-            logger.info("Waiting for a Let's Encrypt certificate before serving HTTPS.")
-
-        # Start certificate renewal thread
+            logger.info("Waiting for a Let's Encrypt certificate before serving https://")
         self.thread = threading.Thread(target=self._renewal_loop, args=(delay,), name="LetsEncryptManager", daemon=True)
         self.thread.start()
 
@@ -301,7 +300,8 @@ class LetsEncryptManager(object):
         directory = messages.Directory.from_json(net.get(DIRECTORY_URLS[self.staging]).json())
         client = acme_client.ClientV2(directory, net)
         try:
-            client.new_account(messages.NewRegistration.from_data(email=self.email, terms_of_service_agreed=True))
+            email = Config()["email"]
+            client.new_account(messages.NewRegistration.from_data(email=email, terms_of_service_agreed=True))
         except errors.ConflictError as e:
             client.query_registration(messages.RegistrationResource(body=messages.Registration(), uri=e.location))
 
