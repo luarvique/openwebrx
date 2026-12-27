@@ -1,3 +1,20 @@
+openwebrx (1.2.135) bullseye jammy; urgency=low
+
+  * Added dedicated remote SDRplay source [DL0PTB].
+  * Added ITU-R1 70cm APRS and SSTV frequencies [sq2mo].
+  * Fixed issue with DAB program selection.
+  * Fixed HTTPS handshakes hanging server [Stanislav Lechev].
+  * Fixed timestamped calls not reaching map [Andrew Pile].
+  * Fixed banning suspected robot on connect [Andrew Pile].
+  * Fixed missing comma in Mirics settings [Andrew Pile].
+  * Fixed APRS snowfall overwriting wind speed [Andrew Pile].
+  * Keeping APRS positions with no valid time [Andrew Pile].
+  * Keeping EAS alerts with ambiguous area codes [Andrew Pile].
+  * Showing unnamed aircraft route waypoints [Andrew Pile].
+  * Ignoring empty user agent bans [Andrew Pile].
+
+ -- Marat Fayzullin <luarvique@gmail.com>  Thu, 31 Dec 2026 16:12:00 +0000
+
 openwebrx (1.2.134) bullseye jammy; urgency=low
 
   * Fixed rig TX potentially triggered without magic key.
