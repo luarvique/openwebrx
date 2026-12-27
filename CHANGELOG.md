@@ -1,4 +1,5 @@
 **1.2.135**
+- Added support for Let's Encrypt https:// certificates.
 - Added dedicated remote SDRplay source [DL0PTB].
 - Added ITU-R1 70cm APRS and SSTV frequencies [sq2mo].
 - Fixed issue with DAB program selection.
