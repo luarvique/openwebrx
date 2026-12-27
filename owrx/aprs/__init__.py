@@ -267,26 +267,23 @@ class AprsParser(PickleModule):
 
     def parseTimestamp(self, raw):
         try:
-            return self._parseTimestamp(raw)
+            if raw[6] == "h":
+                now = datetime.now(timezone.utc)
+                ts = datetime.strptime(raw[0:6], "%H%M%S")
+                ts = ts.replace(year=now.year, month=now.month, day=now.day, tzinfo=timezone.utc)
+            else:
+                now = datetime.now()
+                ts = datetime.strptime(raw[0:6], "%d%H%M")
+                ts = ts.replace(year=now.year, month=now.month)
+                if raw[6] == "z":
+                    ts = ts.replace(tzinfo=timezone.utc)
+                elif raw[6] == "/":
+                    ts = ts.replace(tzinfo=now.tzinfo)
+                else:
+                    logger.warning("invalid timezone info byte: %s", raw[6])
+            return int(ts.timestamp() * 1000)
         except ValueError:
             return None
-
-    def _parseTimestamp(self, raw):
-        if raw[6] == "h":
-            now = datetime.now(timezone.utc)
-            ts = datetime.strptime(raw[0:6], "%H%M%S")
-            ts = ts.replace(year=now.year, month=now.month, day=now.day, tzinfo=timezone.utc)
-        else:
-            now = datetime.now()
-            ts = datetime.strptime(raw[0:6], "%d%H%M")
-            ts = ts.replace(year=now.year, month=now.month)
-            if raw[6] == "z":
-                ts = ts.replace(tzinfo=timezone.utc)
-            elif raw[6] == "/":
-                ts = ts.replace(tzinfo=now.tzinfo)
-            else:
-                logger.warning("invalid timezone info byte: %s", raw[6])
-        return int(ts.timestamp() * 1000)
 
     def parseStatusUpate(self, raw):
         res = {"type": "status"}
