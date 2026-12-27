@@ -1,6 +1,5 @@
 from owrx.feature import FeatureDetector
 from owrx.config.core import CoreConfig
-from owrx.config import Config
 
 import fcntl
 import logging
@@ -126,15 +125,17 @@ class TlsServerMixin(object):
         if keyFile and certFile and os.path.isfile(keyFile) and os.path.isfile(certFile):
             logger.info("Found SSL certificate, using https:// protocol.")
             self.setSslContext(certFile, keyFile)
-        # Will need ACME library and configured hostname
-        elif managerEnabled and FeatureDetector().is_available("letsencrypt"):
-            if not self.manager:
-                try:
-                    self.manager = LetsEncryptManager(self)
-                    self.manager.start()
-                    logger.info("Using https:// once Let's Encrypt certificate is available.")
-                except Exception as e:
-                    logger.error("Using http:// since Let's Encrypt failed: %s", e)
+        # Let's Encrypt needs python3-acme package
+        elif managerEnabled and not FeatureDetector().is_available("letsencrypt"):
+            logger.info("Using http:// since Let's Encrypt needs python3-acme package.")
+        # If Let's Encrypt has been configured and python3-acme present...
+        elif managerEnabled:
+            try:
+                self.manager = LetsEncryptManager(self)
+                self.manager.start()
+                logger.info("Using https:// once Let's Encrypt certificate is available.")
+            except Exception as e:
+                logger.error("Using http:// since Let's Encrypt failed: %s", e)
         # Regular path does not use SSL
         else:
             logger.info("No SSL certificate, using http:// protocol.")
@@ -300,8 +301,7 @@ class LetsEncryptManager(object):
         directory = messages.Directory.from_json(net.get(DIRECTORY_URLS[self.staging]).json())
         client = acme_client.ClientV2(directory, net)
         try:
-            email = Config()["receiver_admin"]
-            client.new_account(messages.NewRegistration.from_data(email=email, terms_of_service_agreed=True))
+            client.new_account(messages.NewRegistration.from_data(terms_of_service_agreed=True))
         except errors.ConflictError as e:
             client.query_registration(messages.RegistrationResource(body=messages.Registration(), uri=e.location))
 
