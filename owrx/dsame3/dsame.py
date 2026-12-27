@@ -340,26 +340,10 @@ def same_decode_string(same, lang='EN', same_watch=None, event_watch=None, wrapl
                     county = defs.MX_SAME_CODE[code[1:]]
                 except KeyError:
                     MX_bad_list.append(code)
-            if len(US_bad_list) < len(CA_bad_list) and len(US_bad_list) < len(MX_bad_list):
-                COUNTRY = 'US'
-            if len(US_bad_list) > len(CA_bad_list) and len(CA_bad_list) < len(MX_bad_list):
-                COUNTRY = 'CA'
-            if len(US_bad_list) > len(MX_bad_list) and len(CA_bad_list) > len(MX_bad_list):
-                COUNTRY = 'MX'
-            if len(US_bad_list) == len(MX_bad_list) and len(US_bad_list) == len(CA_bad_list):
-                if type == 'CA':
-                    COUNTRY = 'CA'
-                elif type == 'MX':
-                    COUNTRY = 'MX'
-                else:
-                    COUNTRY = 'US'
-            # noinspection PyUnboundLocalVariable
-            if COUNTRY == 'CA':
-                bad_list = CA_bad_list
-            elif COUNTRY == 'MX':
-                bad_list = MX_bad_list
-            elif COUNTRY == 'US':
-                bad_list = US_bad_list
+            bad_lists = {'US': US_bad_list, 'CA': CA_bad_list, 'MX': MX_bad_list}
+            order = ['CA', 'US', 'MX'] if LLLLLLLL.endswith('/CA') else ['US', 'CA', 'MX']
+            COUNTRY = min(order, key=lambda country: len(bad_lists[country]))
+            bad_list = bad_lists[COUNTRY]
             for code in bad_list:
                 PSSCCC_list.remove(code)
             PSSCCC_list.sort()
