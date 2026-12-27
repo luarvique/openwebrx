@@ -300,7 +300,7 @@ class LetsEncryptManager(object):
         directory = messages.Directory.from_json(net.get(DIRECTORY_URLS[self.staging]).json())
         client = acme_client.ClientV2(directory, net)
         try:
-            email = Config()["email"]
+            email = Config()["receiver_admin"]
             client.new_account(messages.NewRegistration.from_data(email=email, terms_of_service_agreed=True))
         except errors.ConflictError as e:
             client.query_registration(messages.RegistrationResource(body=messages.Registration(), uri=e.location))
