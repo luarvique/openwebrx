@@ -31,8 +31,8 @@ class HttpsRedirectHandler(BaseHTTPRequestHandler):
     httpsPort = None
     timeout = 10
 
-    # Answer ACME challenges, redirect everything else to the
-    # https:// URL once SSL becomes ready
+    # Redirect all requests to the https:// URL once SSL
+    # becomes ready
     def redirect(self):
         match = re.fullmatch(r"([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?", self.headers.get("Host", ""))
         if not match:
