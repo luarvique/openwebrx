@@ -266,6 +266,12 @@ class AprsParser(PickleModule):
         }
 
     def parseTimestamp(self, raw):
+        try:
+            return self._parseTimestamp(raw)
+        except ValueError:
+            return None
+
+    def _parseTimestamp(self, raw):
         if raw[6] == "h":
             now = datetime.now(timezone.utc)
             ts = datetime.strptime(raw[0:6], "%H%M%S")
@@ -284,8 +290,9 @@ class AprsParser(PickleModule):
 
     def parseStatusUpate(self, raw):
         res = {"type": "status"}
-        if raw[6] == "z":
-            res["timestamp"] = self.parseTimestamp(raw[0:7])
+        timestamp = self.parseTimestamp(raw[0:7]) if raw[6] == "z" else None
+        if timestamp is not None:
+            res["timestamp"] = timestamp
             res["comment"] = raw[7:]
         else:
             res["comment"] = raw
@@ -319,7 +326,9 @@ class AprsParser(PickleModule):
             aprsData.update(self.parseRegularAprsData(information[1:]))
         elif dti == "/" or dti == "@":
             # position with timestamp
-            aprsData["timestamp"] = self.parseTimestamp(information[1:8])
+            timestamp = self.parseTimestamp(information[1:8])
+            if timestamp is not None:
+                aprsData["timestamp"] = timestamp
             aprsData.update(self.parseRegularAprsData(information[8:]))
         elif dti == ">":
             # status update
@@ -355,7 +364,9 @@ class AprsParser(PickleModule):
         if len(information) > 16:
             result["object"] = information[0:9].strip()
             result["live"] = information[9] == "*"
-            result["timestamp"] = self.parseTimestamp(information[10:17])
+            timestamp = self.parseTimestamp(information[10:17])
+            if timestamp is not None:
+                result["timestamp"] = timestamp
             result.update(self.parseRegularAprsData(information[17:]))
             # override type, losing information about compression
             result["type"] = "object"
