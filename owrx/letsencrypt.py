@@ -131,8 +131,9 @@ class TlsServerMixin(object):
         # If Let's Encrypt has been configured and python3-acme present...
         elif managerEnabled:
             try:
-                self.manager = LetsEncryptManager(self)
-                self.manager.start()
+                if self.manager is None:
+                    self.manager = LetsEncryptManager(self)
+                    self.manager.start()
                 logger.info("Using https:// once Let's Encrypt certificate is available.")
             except Exception as e:
                 logger.error("Using http:// since Let's Encrypt failed: %s", e)
