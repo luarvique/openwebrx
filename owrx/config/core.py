@@ -21,6 +21,13 @@ class CoreConfig(object):
             # won't work this way because values must be strings, but this is effectively the way it behaves.
             #"bind_address": None,
         },
+        "letsencrypt": {
+            "domains": "",
+            "staging": "false",
+            "renew_days": "30",
+            "challenge_port": "80",
+            "https_port": "",
+        },
         "aprs": {
             "symbols_path": "/usr/share/aprs-symbols/png"
         }
@@ -73,6 +80,12 @@ class CoreConfig(object):
         self.aprs_symbols_path = config.get("aprs", "symbols_path")
         self.temperature_sensor = config.get("core", "temperature_sensor")
 
+        self.le_domains = [d.strip() for d in config.get("letsencrypt", "domains").split(",") if d.strip()]
+        self.le_staging = config.getboolean("letsencrypt", "staging")
+        self.le_renew_days = config.getint("letsencrypt", "renew_days")
+        self.le_challenge_port = config.getint("letsencrypt", "challenge_port")
+        self.le_https_port = int(config.get("letsencrypt", "https_port") or self.web_port)
+
         # Store trusted proxies in a list of string form
         if self.web_trusted_proxies is not None:
             self.web_trusted_proxies = [ip.strip() for ip in self.web_trusted_proxies.split(',')]
@@ -113,3 +126,20 @@ class CoreConfig(object):
     def get_temperature_sensor(self):
         return self.temperature_sensor
 
+    def get_le_enabled(self) -> bool:
+        return len(self.le_domains) > 0
+
+    def get_le_domains(self) -> List[str]:
+        return self.le_domains
+
+    def get_le_staging(self) -> bool:
+        return self.le_staging
+
+    def get_le_renew_days(self) -> int:
+        return self.le_renew_days
+
+    def get_le_challenge_port(self) -> int:
+        return self.le_challenge_port
+
+    def get_le_https_port(self) -> int:
+        return self.le_https_port

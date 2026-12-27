@@ -8,6 +8,7 @@ Group=openwebrx
 ExecStart=/usr/bin/openwebrx
 Restart=always
 Environment="HOME=/tmp"
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target

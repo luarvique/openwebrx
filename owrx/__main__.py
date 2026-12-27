@@ -20,6 +20,7 @@ from owrx.reporting import ReportingEngine
 from owrx.version import openwebrx_version
 from owrx.audio.queue import DecoderQueue
 from owrx.admin import add_admin_parser, run_admin_action
+from owrx.letsencrypt import TlsServerMixin
 from owrx.reporting import ReportingEngine
 from owrx.markers import Markers
 from owrx.gps import GpsUpdater
@@ -29,28 +30,14 @@ from pathlib import Path
 import signal
 import argparse
 import socket
-import os.path
-import ssl
 
-class ThreadedHttpServer(ThreadingMixIn, HTTPServer):
+class ThreadedHttpServer(TlsServerMixin, ThreadingMixIn, HTTPServer):
     def __init__(self, web_port, RequestHandlerClass, use_ipv6, bind_address=None):
         if bind_address is None:
             bind_address = "::" if use_ipv6 else "0.0.0.0"
         if use_ipv6:
             self.address_family = socket.AF_INET6
         super().__init__((bind_address, web_port), RequestHandlerClass)
-
-    def finish_request(self, request, client_address):
-        if isinstance(request, ssl.SSLSocket):
-            timeout = request.gettimeout()
-            request.settimeout(5)
-            try:
-                request.do_handshake()
-            except (ssl.SSLError, socket.timeout):
-                # ThreadingMixIn shuts down the connection after this returns.
-                return
-            request.settimeout(timeout)
-        super().finish_request(request, client_address)
 
 
 class SignalException(Exception):
@@ -177,28 +164,19 @@ Support and info:       https://groups.io/g/openwebrx
     # Report server started
     reportServerState("ServerStarted")
 
+    server = None
     try:
         # This is our HTTP server
         server = ThreadedHttpServer(coreConfig.get_web_port(), RequestHandler, coreConfig.get_web_ipv6(), coreConfig.get_web_bind_address())
-        # We expect to find SSL certificate here
-        keyFile  = "/etc/openwebrx/key.pem"
-        certFile = "/etc/openwebrx/cert.pem"
-        # If SSL certificate found, use HTTPS instead of HTTP
-        if os.path.isfile(keyFile) and os.path.isfile(certFile):
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-            ctx.load_cert_chain(certFile, keyFile)
-            server.socket = ctx.wrap_socket(server.socket, server_side=True, do_handshake_on_connect=False)
-            logger.info("Found SSL certificate, using https:// protocol.")
-        else:
-            logger.info("No SSL certificate, using http:// protocol.")
-            logger.info("To enable https://, supply SSL certificate:")
-            logger.info("    " + certFile)
-            logger.info("    " + keyFile)
+        server.startSsl(coreConfig.get_le_enabled())
         # Run the server
         logger.info("Ready to serve requests.")
         server.serve_forever()
     except SignalException:
         pass
+    finally:
+        if server is not None:
+            server.stopSsl()
 
     WebSocketConnection.closeAll()
     Markers.stop()
