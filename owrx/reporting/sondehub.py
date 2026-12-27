@@ -231,7 +231,6 @@ class SondehubReporter(FilteredReporter):
         if data is not None:
             try:
                 self.queue.put(data, block=False)
-                self.selfSpotCounter.inc()
                 self.lastSelfSpot = now
             except Full:
                 logger.warning("Sondehub queue overflow, one self reporting frame lost")

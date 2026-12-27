@@ -3,6 +3,7 @@ openwebrx (1.2.135) bullseye jammy; urgency=low
   * Added dedicated remote SDRplay source [DL0PTB].
   * Added ITU-R1 70cm APRS and SSTV frequencies [sq2mo].
   * Fixed issue with DAB program selection.
+  * Fixed uploading self-spots to Sondehub [Johannes le Roux].
   * Fixed HTTPS handshakes hanging server [Stanislav Lechev].
   * Fixed timestamped calls not reaching map [Andrew Pile].
   * Fixed banning suspected robot on connect [Andrew Pile].
