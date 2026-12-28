@@ -13,11 +13,14 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+OPCODE_CONTINUATION = 0x00
 OPCODE_TEXT_MESSAGE = 0x01
 OPCODE_BINARY_MESSAGE = 0x02
 OPCODE_CLOSE = 0x08
 OPCODE_PING = 0x09
 OPCODE_PONG = 0x0A
+
+MAX_MESSAGE_SIZE = 1024 * 1024
 
 
 class WebSocketException(IOError):
@@ -198,39 +201,71 @@ class WebSocketConnection(object):
                 pass
 
     def read_loop(self):
-        def protected_read(num):
-            data = self.handler.rfile.read(num)
-            if data is None:
-                raise Drained()
-            if len(data) != num:
-                raise IncompleteRead()
+        connection = self.handler.connection
+        received = bytearray()
+        try:
+            received.extend(self.handler.rfile.peek())
+        except OSError:
+            pass
+
+        def protected_read(num, wait=True):
+            while len(received) < num:
+                try:
+                    data = connection.recv(65536)
+                except (BlockingIOError, SSLWantReadError):
+                    if not wait and not received:
+                        raise Drained()
+                    if not select.select([connection], [], [], 10)[0]:
+                        raise IncompleteRead()
+                    continue
+                if not data:
+                    raise IncompleteRead()
+                received.extend(data)
+            data = bytes(received[:num])
+            del received[:num]
             return data
 
+        messageOpcode = None
+        message = b""
         self.open = True
         while self.open:
-            (read, _, _) = select.select([self.interruptPipeRecv, self.handler.rfile], [], [], 15)
-            if self.handler.rfile in read:
+            (read, _, _) = select.select([self.interruptPipeRecv, connection], [], [], 0 if received else 15)
+            if received or connection in read:
                 available = True
                 self.resetPing()
                 while self.open and available:
                     try:
-                        header = protected_read(2)
+                        header = protected_read(2, wait=False)
+                        final = header[0] & 0x80
                         opcode = header[0] & 0x0F
                         length = header[1] & 0x7F
                         mask = (header[1] & 0x80) >> 7
                         if length == 126:
                             header = protected_read(2)
                             length = (header[0] << 8) + header[1]
+                        elif length == 127:
+                            length = int.from_bytes(protected_read(8), "big")
+                        if length + len(message) > MAX_MESSAGE_SIZE:
+                            raise WebSocketException("message is too long")
                         if mask:
                             masking_key = protected_read(4)
                             data = protected_read(length)
                             data = bytes([b ^ masking_key[index % 4] for (index, b) in enumerate(data)])
                         else:
                             data = protected_read(length)
+                        if opcode < OPCODE_CLOSE:
+                            if opcode != OPCODE_CONTINUATION:
+                                messageOpcode = opcode
+                                message = b""
+                            message += data
+                            if not final:
+                                continue
+                            opcode, data = messageOpcode, message
+                            messageOpcode, message = None, b""
                         if opcode == OPCODE_TEXT_MESSAGE:
-                            message = data.decode("utf-8")
+                            text = data.decode("utf-8")
                             try:
-                                self.messageHandler.handleTextMessage(self, message)
+                                self.messageHandler.handleTextMessage(self, text)
                             except Exception:
                                 logger.exception("Exception in websocket handler handleTextMessage()")
                         elif opcode == OPCODE_BINARY_MESSAGE:
