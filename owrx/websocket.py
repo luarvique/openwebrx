@@ -64,6 +64,7 @@ class WebSocketConnection(object):
         self.messageHandler = None
         self.setMessageHandler(messageHandler)
         (self.interruptPipeRecv, self.interruptPipeSend) = Pipe(duplex=False)
+        self.interruptLock = threading.Lock()
         self.open = True
         self.socketError = False
         self.sendLock = threading.Lock()
@@ -169,10 +170,11 @@ class WebSocketConnection(object):
         return self.open
 
     def interrupt(self):
-        if self.interruptPipeSend is None:
-            logger.debug("interrupt with closed pipe")
-            return
-        self.interruptPipeSend.send(bytes(0x00))
+        with self.interruptLock:
+            if self.interruptPipeSend is None:
+                logger.debug("interrupt with closed pipe")
+                return
+            self.interruptPipeSend.send(bytes(0x00))
 
     def handle(self):
         WebSocketConnection.connections.append(self)
@@ -261,8 +263,9 @@ class WebSocketConnection(object):
                         self.socketError = True
                         self.open = False
 
-        self.interruptPipeSend.close()
-        self.interruptPipeSend = None
+        with self.interruptLock:
+            self.interruptPipeSend.close()
+            self.interruptPipeSend = None
         # drain messages left in the queue so that the queue can be successfully closed
         # this is necessary since python keeps the file descriptors open otherwise
         try:
