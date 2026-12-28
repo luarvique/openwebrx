@@ -602,11 +602,11 @@ function Interpolator(factor) {
 
 Interpolator.prototype.process = function(data) {
     return data.map((x, j) => {
-        var output = new Float32Array(x.length * this.factor);
+        var input = new Float32Array(x.length);
         for (var i = 0; i < x.length; i++) {
-            output[i * this.factor] = (x[i] + 0.5) / 32768;
+            input[i] = (x[i] + 0.5) / 32768;
         }
-        return this.lowpass[j].process(output);
+        return this.lowpass[j].process(input);
     });
 };
 
@@ -619,11 +619,7 @@ function Lowpass(interpolation) {
     var cutoff = 1 / interpolation;
     this.coefficients = this.getCoefficients(cutoff / 2);
 
-    this.delay = new Float32Array(this.numtaps);
-    for (var i = 0; i < this.numtaps; i++){
-        this.delay[i] = 0;
-    }
-    this.delayIndex = 0;
+    this.history = new Float32Array(this.numtaps - 1);
 }
 
 Lowpass.prototype.getCoefficients = function(cutoffRate) {
@@ -654,19 +650,22 @@ Lowpass.prototype.normalizeCoefficients = function(input) {
 };
 
 Lowpass.prototype.process = function(input) {
-    for (var oi = 0; oi < input.length; oi++) {
-        this.delay[this.delayIndex] = input[oi];
-        this.delayIndex = (this.delayIndex + 1) % this.numtaps;
+    var factor = this.interpolation;
+    var past = this.history.length;
+    var samples = new Float32Array(past + input.length);
+    samples.set(this.history);
+    samples.set(input, past);
+    this.history = samples.slice(input.length);
 
+    var output = new Float32Array(input.length * factor);
+    for (var oi = 0; oi < output.length; oi++) {
+        var phase = oi % factor;
         var acc = 0;
-        var index = this.delayIndex;
-        for (var i = 0; i < this.numtaps; ++i) {
-            var index = index != 0 ? index - 1 : this.numtaps - 1;
-            acc += this.delay[index] * this.coefficients[i];
-            if (isNaN(acc)) debugger;
+        for (var i = phase, j = past + (oi - phase) / factor; i < this.numtaps; i += factor, j--) {
+            acc += samples[j] * this.coefficients[i];
         }
         // gain by interpolation
-        input[oi] = this.interpolation * acc;
+        output[oi] = factor * acc;
     }
-    return input;
+    return output;
 };
