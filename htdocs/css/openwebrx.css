@@ -2173,6 +2173,74 @@ img.openwebrx-mirror-img
 	color: #fff;
 }
 
+.drm-media-tabs {
+	text-align: center;
+}
+
+.drm-tab {
+	background: #333;
+	color: #ccc;
+	border: 1px solid #555;
+	border-radius: 3px;
+	padding: 3px 10px;
+	margin: 0 3px;
+	cursor: pointer;
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.drm-tab.active, .drm-tab:hover {
+	background: #0f0;
+	color: #000;
+	border-color: #0f0;
+}
+
+.drm-media {
+	width: 100%;
+	max-height: 260px;
+	overflow: hidden auto;
+}
+
+.drm-epg-item {
+	padding: 6px 8px;
+	margin-bottom: 4px;
+	border-radius: 3px;
+	background: #111;
+	text-align: left;
+}
+
+.drm-epg-current {
+	background: #1b3320;
+	border-left: 3px solid #0f0;
+}
+
+.drm-epg-time {
+	font-size: 10px;
+	color: #9cf;
+	font-weight: 600;
+}
+
+.drm-epg-title {
+	font-size: 12px;
+	color: #fff;
+	font-weight: 600;
+}
+
+.drm-epg-desc, .drm-epg-genre, .drm-epg-empty {
+	font-size: 11px;
+	color: #ccc;
+}
+
+.drm-media .drm-logo {
+	text-align: center;
+}
+
+.drm-media .drm-logo img {
+	max-width: 100%;
+	max-height: 220px;
+	display: inline-block;
+}
+
 @keyframes openwebrx-record-animation {
     0% { background: #ff0000; color: white; }
    50% { background: #800000; color: white; }

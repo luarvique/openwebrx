@@ -779,16 +779,70 @@ function DrmMetaPanel(el) {
                 '<span class="drm-indicator drm-slideshow">Slideshow</span>' +
             '</div>' +
             '<div class="drm-line drm-programs"></div>' +
+            '<div class="drm-separator drm-media-tabs">' +
+                '<button type="button" class="drm-tab drm-tab-epg active">EPG</button>' +
+                '<button type="button" class="drm-tab drm-tab-logo">Station Logo</button>' +
+            '</div>' +
+            '<div class="drm-media">' +
+                '<div class="drm-epg"></div>' +
+                '<div class="drm-logo" style="display:none;"></div>' +
+            '</div>' +
         '</div>'
     );
 
     $(this.el).append($container);
+
+    this.epg = null;
+    this.logo = null;
+    this.activeTab = 'epg';
+    var me = this;
+    $(this.el).find('.drm-tab-epg').on('click', function() { me._showMediaTab('epg'); });
+    $(this.el).find('.drm-tab-logo').on('click', function() { me._showMediaTab('logo'); });
 };
 
 DrmMetaPanel.prototype = new MetaPanel();
 
 DrmMetaPanel.prototype.update = function(data) {
     if (!this.isSupported(data)) return;
+
+    // Clear cached media when the tuned station changes. Note that Dream's
+    // periodic status uses "frequency" for an object of offsets, so media
+    // messages carry the dial frequency in "tune_frequency" instead.
+    if (typeof data.tune_frequency === 'number' && data.tune_frequency != this.frequency) {
+        this.frequency = data.tune_frequency;
+        this.epg = null;
+        this.logo = null;
+        $(this.el).find('.drm-epg').empty();
+        $(this.el).find('.drm-logo').empty();
+    }
+
+    // MOT media messages are emitted separately from the periodic status.
+    if (data.drm_media === 'epg' && data.epg) {
+        this.epg = data;
+        this._renderEpg();
+    } else if (data.drm_media === 'logo' && data.data) {
+        this.logo = data;
+        this._renderLogo();
+    }
+
+    // Light the Guide / Slideshow indicators from decoded MOT content as well
+    // as Dream's media flags. Older Dream builds only set media.program_guide
+    // for DAB_AT_EPG (7) signalling (fixed upstream in wwek/dream#9), so a DRM
+    // data service carrying EPG/logo MOT objects can report false; the media
+    // decoded here still lights the indicators.
+    if (data.media || data.drm_media) {
+        var hasGuide = (data.media && data.media.program_guide) ||
+            (data.drm_media === 'epg' && !!data.epg) ||
+            (this.epg && this.epg.epg && this.epg.epg.programmes &&
+             this.epg.epg.programmes.length > 0);
+        var hasSlideshow = (data.media && data.media.slideshow) ||
+            (this.logo && this.logo.data);
+        this.setIndicator('guide', hasGuide ? 1 : 0);
+        if (data.media) this.setIndicator('journaline', data.media.journaline ? 1 : 0);
+        this.setIndicator('slideshow', hasSlideshow ? 1 : 0);
+    }
+
+    if (!data.status) return;
 
     // Update panel
     this.setIndicator('io', data.status.io);
@@ -797,10 +851,6 @@ DrmMetaPanel.prototype.update = function(data) {
     this.setIndicator('fac', data.status.fac);
     this.setIndicator('sdc', data.status.sdc);
     this.setIndicator('msc', data.status.msc);
-
-    this.setIndicator('guide', data.media.program_guide);
-    this.setIndicator('journaline', data.media.journaline);
-    this.setIndicator('slideshow', data.media.slideshow);
 
     this.setIndicator('prot-a', data.coding && data.coding.protection_a > 0? 1:0);
     this.setIndicator('prot-b', data.coding && data.coding.protection_b > 0? 1:0);
@@ -929,6 +979,74 @@ DrmMetaPanel.prototype.setIndicator = function(name, value, text = null) {
 
     // Set new text, if given
     if (text != null) $el.text(text);
+};
+
+DrmMetaPanel.prototype._showMediaTab = function(tab) {
+    this.activeTab = tab;
+    $(this.el).find('.drm-tab').removeClass('active');
+    $(this.el).find('.drm-tab-' + tab).addClass('active');
+    $(this.el).find('.drm-epg').toggle(tab === 'epg');
+    $(this.el).find('.drm-logo').toggle(tab === 'logo');
+};
+
+DrmMetaPanel.prototype._escape = function(text) {
+    return $('<div/>').text(text == null ? '' : String(text)).html();
+};
+
+DrmMetaPanel.prototype._formatTime = function(date) {
+    return date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+};
+
+DrmMetaPanel.prototype._renderLogo = function() {
+    var $logo = $(this.el).find('.drm-logo');
+    if (!this.logo || !this.logo.data) {
+        $logo.empty();
+        return;
+    }
+
+    var allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    var mime = allowed.indexOf(this.logo.mime) >= 0 ? this.logo.mime : 'image/jpeg';
+    var b64 = String(this.logo.data).replace(/[^A-Za-z0-9+/=]/g, '');
+    $logo.html('<img src="data:' + mime + ';base64,' + b64 + '" alt="DRM station logo">');
+
+    // Show the logo immediately if EPG data has not been received yet.
+    if (!this.epg) this._showMediaTab('logo');
+};
+
+DrmMetaPanel.prototype._renderEpg = function() {
+    var $epg = $(this.el).find('.drm-epg');
+    var epg = this.epg && this.epg.epg;
+    if (!epg || !epg.programmes || !epg.programmes.length) {
+        $epg.html('<div class="drm-epg-empty">No EPG data received</div>');
+        return;
+    }
+
+    var now = Date.now();
+    var programmes = epg.programmes.slice().sort(function(a, b) {
+        return (a.startTime || '').localeCompare(b.startTime || '');
+    });
+    var html = '';
+    for (var i = 0; i < programmes.length; i++) {
+        var p = programmes[i];
+        var start = p.startTime ? new Date(p.startTime) : null;
+        var end = start && p.durationSeconds
+            ? new Date(start.getTime() + p.durationSeconds * 1000) : null;
+        var current = start && end && now >= start.getTime() && now < end.getTime();
+        var timeStr = start
+            ? (this._formatTime(start) + (end ? ' - ' + this._formatTime(end) : '')) : '';
+
+        html += '<div class="drm-epg-item' + (current ? ' drm-epg-current' : '') + '">';
+        html += '<div class="drm-epg-time">' + this._escape(timeStr) + '</div>';
+        html += '<div class="drm-epg-title">' + this._escape(p.title || p.id || 'Untitled') + '</div>';
+        if (p.description) {
+            html += '<div class="drm-epg-desc">' + this._escape(p.description) + '</div>';
+        }
+        if (p.genre) {
+            html += '<div class="drm-epg-genre">' + this._escape(p.genre) + '</div>';
+        }
+        html += '</div>';
+    }
+    $epg.html(html);
 };
 
 function TetraMetaPanel(el) {
