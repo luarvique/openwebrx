@@ -1,5 +1,9 @@
-from distutils.version import LooseVersion
+import re
 
 _versionstring = "1.2.135"
-looseversion = LooseVersion(_versionstring)
-openwebrx_version = "v{0}".format(looseversion)
+openwebrx_version = "v{0}".format(_versionstring)
+
+
+def parseVersion(text):
+    match = re.search(r"\d+(\.\d+)*", text)
+    return tuple(int(n) for n in match.group(0).split(".")) if match else ()

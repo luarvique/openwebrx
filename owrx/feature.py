@@ -2,8 +2,8 @@ import subprocess
 from functools import reduce
 from operator import and_
 import re
-from distutils.version import LooseVersion, StrictVersion
 import inspect
+from owrx.version import parseVersion
 from owrx.config.core import CoreConfig
 from owrx.config import Config
 import shlex
@@ -223,15 +223,15 @@ class FeatureDetector(object):
         the OpenWebRX repositories, should be all you need. Do not forget
         to restart OpenWebRX after installing this package.
         """
-        required_version = LooseVersion("0.18.0")
+        required_version = parseVersion("0.18.0")
 
         try:
             from pycsdr.modules import csdr_version
             from pycsdr.modules import version as pycsdr_version
 
             return (
-                LooseVersion(csdr_version) >= required_version and
-                LooseVersion(pycsdr_version) >= required_version
+                parseVersion(csdr_version) >= required_version and
+                parseVersion(pycsdr_version) >= required_version
             )
         except ImportError:
             return False
@@ -273,15 +273,15 @@ class FeatureDetector(object):
         repositories, should be all you need. Do not forget to
         restart OpenWebRX after installing this package.
         """
-        required_version = LooseVersion("0.6")
+        required_version = parseVersion("0.6")
 
         try:
             from digiham.modules import digiham_version as digiham_version
             from digiham.modules import version as pydigiham_version
 
             return (
-                LooseVersion(digiham_version) >= required_version
-                and LooseVersion(pydigiham_version) >= required_version
+                parseVersion(digiham_version) >= required_version
+                and parseVersion(pydigiham_version) >= required_version
             )
         except ImportError:
             return False
@@ -294,14 +294,14 @@ class FeatureDetector(object):
             matches = owrx_connector_version_regex.match(process.stdout.readline().decode())
             if matches is None:
                 return False
-            version = LooseVersion(matches.group(1))
+            version = parseVersion(matches.group(1))
             process.wait(1)
             return version >= required_version
         except (FileNotFoundError, PermissionError):
             return False
 
     def _check_owrx_connector(self, command):
-        return self._check_connector(command, LooseVersion("0.5"))
+        return self._check_connector(command, parseVersion("0.5"))
 
     def has_rtl_connector(self):
         """
@@ -545,7 +545,7 @@ class FeatureDetector(object):
             matches = wsjt_version_regex.match(process.stdout.readline().decode())
             if matches is None:
                 return False
-            version = LooseVersion(matches.group(1))
+            version = parseVersion(matches.group(1))
             process.wait(1)
             return version >= required_version
         except (FileNotFoundError, PermissionError):
@@ -557,7 +557,7 @@ class FeatureDetector(object):
         [WSJT-X](https://wsjt.sourceforge.io/) version 2.3 or higher.
         Use the latest `wsjtx` package available in your Linux distribution.
         """
-        return self.has_wsjtx() and self._has_wsjtx_version(LooseVersion("2.3"))
+        return self.has_wsjtx() and self._has_wsjtx_version(parseVersion("2.3"))
 
     def has_wsjtx_2_4(self):
         """
@@ -565,7 +565,7 @@ class FeatureDetector(object):
         [WSJT-X](https://wsjt.sourceforge.io/) version 2.4 or higher.
         Use the latest `wsjtx` package available in your Linux distribution.
         """
-        return self.has_wsjtx() and self._has_wsjtx_version(LooseVersion("2.4"))
+        return self.has_wsjtx() and self._has_wsjtx_version(parseVersion("2.4"))
 
     def has_msk144decoder(self):
         """
@@ -597,11 +597,10 @@ class FeatureDetector(object):
         repositories. Do not forget to restart OpenWebRX after
         installing this package.
         """
-        required_version = StrictVersion("0.1")
         try:
-            from js8py.version import strictversion
+            import js8py
 
-            return strictversion >= required_version
+            return True
         except ImportError:
             return False
 
@@ -690,7 +689,7 @@ class FeatureDetector(object):
         allows connectivity with SDR devices powered by the `libsddc`
         library, such as RX666, RX888, HF103, etc.
         """
-        return self._check_connector("sddc_connector", LooseVersion("0.1"))
+        return self._check_connector("sddc_connector", parseVersion("0.1"))
 
     def has_soapy_sddc(self):
         """
@@ -718,7 +717,7 @@ class FeatureDetector(object):
         The [RunDS Connector](https://github.com/jketterl/runds_connector)
         allows using R&S radios via EB200 or Ammos.
         """
-        return self._check_connector("runds_connector", LooseVersion("0.2"))
+        return self._check_connector("runds_connector", parseVersion("0.2"))
 
     def has_codecserver_ambe(self):
         """
@@ -809,15 +808,15 @@ class FeatureDetector(object):
         should be all you need. Do not forget to restart OpenWebRX after
         installing this package.
         """
-        required_version = LooseVersion("0.0.11")
+        required_version = parseVersion("0.0.11")
 
         try:
             from csdreti.modules import csdreti_version
             from csdreti.modules import version as pycsdreti_version
 
             return (
-                LooseVersion(csdreti_version) >= required_version
-                and LooseVersion(pycsdreti_version) >= required_version
+                parseVersion(csdreti_version) >= required_version
+                and parseVersion(pycsdreti_version) >= required_version
             )
         except ImportError:
             return False
@@ -857,7 +856,7 @@ class FeatureDetector(object):
             if matches is None:
                 return False
             else:
-                version = LooseVersion(matches.group(1))
+                version = parseVersion(matches.group(1))
                 return version >= required_version
         except Exception as e:
             return False
@@ -868,7 +867,7 @@ class FeatureDetector(object):
         [AcarsDec](https://github.com/f00b4r0/acarsdec) decoder. You can
         install the `acarsdec` package from the OpenWebRX+ repositories.
         """
-        return self._has_acarsdec_version(LooseVersion("4"))
+        return self._has_acarsdec_version(parseVersion("4"))
 
     def has_imagemagick(self):
         """
