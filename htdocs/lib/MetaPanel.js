@@ -778,15 +778,8 @@ function DrmMetaPanel(el) {
                 '<span class="drm-indicator drm-journaline">Journaline</span>' +
                 '<span class="drm-indicator drm-slideshow">Slideshow</span>' +
             '</div>' +
+            '<div class="drm-line drm-station-logo" style="display:none;"></div>' +
             '<div class="drm-line drm-programs"></div>' +
-            '<div class="drm-separator drm-media-tabs">' +
-                '<button type="button" class="drm-tab drm-tab-epg active">EPG</button>' +
-                '<button type="button" class="drm-tab drm-tab-logo">Station Logo</button>' +
-            '</div>' +
-            '<div class="drm-media">' +
-                '<div class="drm-epg"></div>' +
-                '<div class="drm-logo" style="display:none;"></div>' +
-            '</div>' +
         '</div>'
     );
 
@@ -794,13 +787,17 @@ function DrmMetaPanel(el) {
 
     this.epg = null;
     this.logo = null;
-    this.activeTab = 'epg';
-    var me = this;
-    $(this.el).find('.drm-tab-epg').on('click', function() { me._showMediaTab('epg'); });
-    $(this.el).find('.drm-tab-logo').on('click', function() { me._showMediaTab('logo'); });
+    this.stationName = null;
 };
 
 DrmMetaPanel.prototype = new MetaPanel();
+
+// Escape signal-originated text before inserting it into the panel DOM.
+function _escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
 
 DrmMetaPanel.prototype.update = function(data) {
     if (!this.isSupported(data)) return;
@@ -811,32 +808,43 @@ DrmMetaPanel.prototype.update = function(data) {
     if (typeof data.tune_frequency === 'number' && data.tune_frequency != this.frequency) {
         this.frequency = data.tune_frequency;
         this.epg = null;
+        this.programmes = null;
         this.logo = null;
-        $(this.el).find('.drm-epg').empty();
-        $(this.el).find('.drm-logo').empty();
+        this.stationName = null;
+        $(this.el).find('.drm-station-logo').empty().hide();
+        this.setIndicator('guide', 0);
+    }
+
+    // Full service name decoded from the EIB (e.g. "中央人民广播电台第一套节目").
+    // It arrives with the EPG metadata and is repeated in periodic status.
+    if (typeof data.station_name === 'string' && data.station_name) {
+        this.stationName = data.station_name;
     }
 
     // MOT media messages are emitted separately from the periodic status.
-    if (data.drm_media === 'epg' && data.epg) {
+    // Guide represents the EPG content: lighting it is the only EPG UI.
+    if (data.drm_media === 'epg') {
         this.epg = data;
-        this._renderEpg();
-    } else if (data.drm_media === 'logo' && data.data) {
+        // EIB (service information) and EHB (programme schedule) are
+        // separate MOT objects that replace each other in this stream;
+        // keep the last non-empty schedule so Now/Next does not vanish
+        // when the next EIB message arrives.
+        if (data.epg && data.epg.programmes && data.epg.programmes.length) {
+            this.programmes = data.epg.programmes;
+        }
+    } else if (data.drm_media === 'logo') {
         this.logo = data;
         this._renderLogo();
     }
 
-    // Light the Guide / Slideshow indicators from decoded MOT content as well
-    // as Dream's media flags. Older Dream builds only set media.program_guide
-    // for DAB_AT_EPG (7) signalling (fixed upstream in wwek/dream#9), so a DRM
-    // data service carrying EPG/logo MOT objects can report false; the media
-    // decoded here still lights the indicators.
+    // Guide is also lit from decoded MOT EPG content (older Dream builds only
+    // set media.program_guide for DAB_AT_EPG (7) signalling, fixed upstream in
+    // wwek/dream#9). Slideshow is only lit from the signalled media flag: a
+    // station logo is an EPG / Broadcast Website picture, not a slideshow.
     if (data.media || data.drm_media) {
-        var hasGuide = (data.media && data.media.program_guide) ||
-            (data.drm_media === 'epg' && !!data.epg) ||
-            (this.epg && this.epg.epg && this.epg.epg.programmes &&
-             this.epg.epg.programmes.length > 0);
-        var hasSlideshow = (data.media && data.media.slideshow) ||
-            (this.logo && this.logo.data);
+        var hasGuide = !!(data.media && data.media.program_guide) ||
+            data.drm_media === 'epg' || !!this.epg;
+        var hasSlideshow = !!(data.media && data.media.slideshow);
         this.setIndicator('guide', hasGuide ? 1 : 0);
         if (data.media) this.setIndicator('journaline', data.media.journaline ? 1 : 0);
         this.setIndicator('slideshow', hasSlideshow ? 1 : 0);
@@ -852,8 +860,20 @@ DrmMetaPanel.prototype.update = function(data) {
     this.setIndicator('sdc', data.status.sdc);
     this.setIndicator('msc', data.status.msc);
 
-    this.setIndicator('prot-a', data.coding && data.coding.protection_a > 0? 1:0);
-    this.setIndicator('prot-b', data.coding && data.coding.protection_b > 0? 1:0);
+    // MSCPrLe.iPartA / iPartB are 2-bit protection levels (0..3), not
+    // booleans; -1 means the field is absent. SDC type 0 always carries
+    // both fields, but EEP (Equal Error Protection) uses part B only -
+    // part A is then not a valid protection part at all. Light only the
+    // parts the signal actually uses: EEP -> B, UEP -> A and B.
+    var uep = false;
+    var services = data.service_list || [];
+    for (var si = 0; si < services.length; si++) {
+        if (services[si].protection_mode === 'UEP') uep = true;
+    }
+    this.setIndicator('prot-a', uep && data.coding &&
+        data.coding.protection_a >= 0 ? 1 : 0);
+    this.setIndicator('prot-b', data.coding &&
+        data.coding.protection_b >= 0 ? 1 : 0);
     this.setIndicator('audio', data.services && data.services.audio > 0? 1:0);
     this.setIndicator('data', data.services && data.services.data > 0? 1:0);
 
@@ -898,12 +918,20 @@ DrmMetaPanel.prototype.update = function(data) {
                      : entry.is_audio? entry.audio_mode
                      : 'Data';
 
+            var station = this.stationName ?
+                ' <span class="drm-station-name">' + _escapeHtml(this.stationName) + '</span>' : '';
             programs +=
                 '<div class="drm-program">' +
-                    '<div style="color:yellow;"><b>' + entry.label + '</b> (ID: ' + id + ')</div>';
+                    '<div style="color:yellow;"><b>' + entry.label + '</b> (ID: ' + id + ')' + station + '</div>';
 
             if (entry.text) {
                 programs += '<div style="color:cyan;" class="drm-label">' + entry.text + '</div>';
+            }
+
+            // Now/Next from the EPG programme schedule, directly above
+            // the Type line (once per panel, for the first service).
+            if (j === 0) {
+                programs += this._nowNextHtml();
             }
 
             programs +=
@@ -960,6 +988,42 @@ DrmMetaPanel.prototype.setText = function(name, text) {
     $(this.el).find('.drm-' + name).text(text);
 };
 
+// Two EPG lines: the programme on air right now and the next one.
+// startTime is an ISO-8601 UTC timestamp from the EHB schedule;
+// hh:mm is rendered in the viewer's local time zone.
+DrmMetaPanel.prototype._nowNextHtml = function() {
+    var items = this.programmes;
+    if (!items || !items.length) return '';
+    var now = Date.now();
+    var cur = null, next = null;
+    for (var i = 0; i < items.length; i++) {
+        var p = items[i];
+        var start = Date.parse(p.startTime);
+        var dur = (p.durationSeconds || 0) * 1000;
+        if (isNaN(start) || dur <= 0) continue;
+        var end = start + dur;
+        if (start <= now && now < end) {
+            if (!cur || start > cur.start) cur = { item: p, start: start, end: end };
+        } else if (start > now) {
+            if (!next || start < next.start) next = { item: p, start: start, end: end };
+        }
+    }
+    var html = '';
+    if (cur) html += this._nowNextRow('Now', cur.item, cur.start, cur.end);
+    if (next) html += this._nowNextRow('Next', next.item, next.start, next.end);
+    return html;
+};
+
+DrmMetaPanel.prototype._nowNextRow = function(label, item, start, end) {
+    function hhmm(ms) {
+        var d = new Date(ms);
+        return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    }
+    return '<div class="drm-nownext" style="color:lime;">- ' + label +
+        '\uff1a' + hhmm(start) + '-' + hhmm(end) + ' ' +
+        _escapeHtml(item.title || '') + '</div>';
+};
+
 DrmMetaPanel.prototype.setIndicator = function(name, value, text = null) {
     var $el = $(this.el).find('.drm-' + name);
 
@@ -981,72 +1045,19 @@ DrmMetaPanel.prototype.setIndicator = function(name, value, text = null) {
     if (text != null) $el.text(text);
 };
 
-DrmMetaPanel.prototype._showMediaTab = function(tab) {
-    this.activeTab = tab;
-    $(this.el).find('.drm-tab').removeClass('active');
-    $(this.el).find('.drm-tab-' + tab).addClass('active');
-    $(this.el).find('.drm-epg').toggle(tab === 'epg');
-    $(this.el).find('.drm-logo').toggle(tab === 'logo');
-};
-
-DrmMetaPanel.prototype._escape = function(text) {
-    return $('<div/>').text(text == null ? '' : String(text)).html();
-};
-
-DrmMetaPanel.prototype._formatTime = function(date) {
-    return date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-};
-
 DrmMetaPanel.prototype._renderLogo = function() {
-    var $logo = $(this.el).find('.drm-logo');
+    var $inline = $(this.el).find('.drm-station-logo');
     if (!this.logo || !this.logo.data) {
-        $logo.empty();
+        $inline.empty().hide();
         return;
     }
 
     var allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
     var mime = allowed.indexOf(this.logo.mime) >= 0 ? this.logo.mime : 'image/jpeg';
     var b64 = String(this.logo.data).replace(/[^A-Za-z0-9+/=]/g, '');
-    $logo.html('<img src="data:' + mime + ';base64,' + b64 + '" alt="DRM station logo">');
-
-    // Show the logo immediately if EPG data has not been received yet.
-    if (!this.epg) this._showMediaTab('logo');
-};
-
-DrmMetaPanel.prototype._renderEpg = function() {
-    var $epg = $(this.el).find('.drm-epg');
-    var epg = this.epg && this.epg.epg;
-    if (!epg || !epg.programmes || !epg.programmes.length) {
-        $epg.html('<div class="drm-epg-empty">No EPG data received</div>');
-        return;
-    }
-
-    var now = Date.now();
-    var programmes = epg.programmes.slice().sort(function(a, b) {
-        return (a.startTime || '').localeCompare(b.startTime || '');
-    });
-    var html = '';
-    for (var i = 0; i < programmes.length; i++) {
-        var p = programmes[i];
-        var start = p.startTime ? new Date(p.startTime) : null;
-        var end = start && p.durationSeconds
-            ? new Date(start.getTime() + p.durationSeconds * 1000) : null;
-        var current = start && end && now >= start.getTime() && now < end.getTime();
-        var timeStr = start
-            ? (this._formatTime(start) + (end ? ' - ' + this._formatTime(end) : '')) : '';
-
-        html += '<div class="drm-epg-item' + (current ? ' drm-epg-current' : '') + '">';
-        html += '<div class="drm-epg-time">' + this._escape(timeStr) + '</div>';
-        html += '<div class="drm-epg-title">' + this._escape(p.title || p.id || 'Untitled') + '</div>';
-        if (p.description) {
-            html += '<div class="drm-epg-desc">' + this._escape(p.description) + '</div>';
-        }
-        if (p.genre) {
-            html += '<div class="drm-epg-genre">' + this._escape(p.genre) + '</div>';
-        }
-        html += '</div>';
-    }
-    $epg.html(html);
+    var img = '<img src="data:' + mime + ';base64,' + b64 + '" alt="DRM station logo">';
+    // Show the station logo inline above the service list (CNR-1 etc.).
+    $inline.html(img).show();
 };
 
 function TetraMetaPanel(el) {

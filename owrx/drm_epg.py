@@ -20,6 +20,9 @@ The TLV tables and value decoding follow the algorithm in Dream's
 for OpenWebRX+.
 """
 
+import base64
+import binascii
+import posixpath
 from datetime import date, timedelta
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape, quoteattr
@@ -59,7 +62,8 @@ ENUMS = {
     "on_air": [None, "on-air", "off-air"],
     "yes_no": [None, "no", "yes"],
     "logo_type": [None, "logo_unrestricted", "logo_mono_square",
-                  "logo_colour_square", "logo_mono_rectangle"],
+                  "logo_colour_square", "logo_mono_rectangle",
+                  "logo_colour_rectangle", "logo_colour_rectangle"],
     "genre_type": [None, "main", "secondary", "other"],
 }
 
@@ -141,6 +145,14 @@ ELEMENTS = {
 
 ALLOWED_IMAGE_MIMES = ("image/jpeg", "image/png", "image/gif", "image/webp")
 _DURATION_RE = re.compile(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
+_LOGO_SIZE_RE = re.compile(r"(\d{1,4})\s*[xX\u00d7]\s*(\d{1,4})")
+_XML_INVALID_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_NUMERIC_ID_RE = re.compile(r"(?:0[xX])?[0-9A-Fa-f.]+")
+
+
+def _xml_safe(text) -> str:
+    """Remove characters that are illegal in XML 1.0."""
+    return _XML_INVALID_RE.sub("", str(text))
 
 
 def _parse_tlv(data: bytes, pos: int):
@@ -292,7 +304,9 @@ def _decode_element(data: bytes, tag: int, tokens, default_id: int, depth: int):
     if depth > MAX_DEPTH:
         raise ValueError("EPG TLV nesting limit exceeded")
     if tag not in ELEMENTS:
-        raise ValueError("unknown EPG element tag {}".format(tag))
+        # Unknown / vendor element: skip it by its length instead of
+        # discarding the whole EPG object (DecDRM does the same in parse_sdc).
+        return None
     name, attr_specs = ELEMENTS[tag]
     pos = 0
     end = len(data)
@@ -319,9 +333,9 @@ def _decode_element(data: bytes, tag: int, tokens, default_id: int, depth: int):
         elif ctag == 5 and len(cval) >= 3:  # default content id
             default_id = int.from_bytes(cval[0:3], "big")
         elif (2 <= ctag <= 3) or (5 < ctag < 0x80):  # child element
-            node["children"].append(
-                _decode_element(cval, ctag, tokens, default_id, depth + 1)
-            )
+            child = _decode_element(cval, ctag, tokens, default_id, depth + 1)
+            if child is not None:
+                node["children"].append(child)
         elif ctag == 1:                     # CDATA
             node["text"] += _decode_string(cval, tokens)
     return node
@@ -329,9 +343,12 @@ def _decode_element(data: bytes, tag: int, tokens, default_id: int, depth: int):
 
 def _node_to_xml(node) -> str:
     attrs = "".join(
-        " {}={}".format(k, quoteattr(str(v))) for k, v in node["attrs"].items()
+        " {}={}".format(k, quoteattr(_xml_safe(v)))
+        for k, v in node["attrs"].items()
     )
-    content = escape(node["text"]) + "".join(_node_to_xml(c) for c in node["children"])
+    content = escape(_xml_safe(node["text"])) + "".join(
+        _node_to_xml(c) for c in node["children"]
+    )
     if not content:
         return "<{}{}/>".format(node["name"], attrs)
     return "<{}{}>{}</{}>".format(node["name"], attrs, content, node["name"])
@@ -354,6 +371,7 @@ def _collect_from_xml(root):
     """Extract service and programme records from an ElementTree XML root."""
     services = []
     programmes = []
+    logos = []
     provider = root.attrib.get("serviceProvider", "")
 
     def walk(elem, service_id=None):
@@ -370,8 +388,14 @@ def _collect_from_xml(root):
             })
             service_id = sid
         if tag in ("programme", "programmeEvent"):
+            # ETSI TS 102 818 puts the start time in
+            # <location><time time="..." duration="..."/></location>;
+            # some encoders place <time> directly under <programme>.
+            # Search the whole programme subtree so both layouts work
+            # (CNR-1 6030 kHz EHB uses <location><time>).
             time_elem = next(
-                (c for c in elem if _localname(c.tag) in ("time", "relativeTime")), None
+                (c for c in elem.iter()
+                 if _localname(c.tag) in ("time", "relativeTime")), None
             )
             time_attrs = time_elem.attrib if time_elem is not None else {}
             start = time_attrs.get("time", time_attrs.get("startTime", ""))
@@ -401,10 +425,45 @@ def _collect_from_xml(root):
                 "multimedia": multimedia,
             })
         for child in elem:
+            if _localname(child.tag) == "multimedia":
+                logos.append({
+                    "url": child.attrib.get("url", ""),
+                    "mime": child.attrib.get("mimeValue", ""),
+                    "type": child.attrib.get("type", ""),
+                    "width": child.attrib.get("width", ""),
+                    "height": child.attrib.get("height", ""),
+                    "serviceId": service_id or "",
+                })
             walk(child, service_id)
 
     walk(root)
-    return services, programmes
+    return services, programmes, logos
+
+
+def service_fullname_from_xml(root) -> str:
+    """Return the broadcaster's full service name carried in the EPG.
+
+    Some DRM stations (CNR_1 6030 kHz) put a human readable station name in
+    the <service id="..."> attribute where ETSI TS 102 818 expects a service
+    identifier, and repeat it in <shortDescription>. Prefer the attribute,
+    then the leading part of the short description.
+    """
+    elements = list(root.iter())
+    # Only serviceInformation (EIB) has <service> elements; an EHB schedule
+    # is just programmes and must not contribute a station name.
+    if not any(_localname(e.tag) == "service" for e in elements):
+        return ""
+    for elem in elements:
+        if _localname(elem.tag) == "service":
+            sid = _xml_safe(elem.attrib.get("id", "")).strip()
+            if sid and not _NUMERIC_ID_RE.fullmatch(sid):
+                return sid
+    for elem in elements:
+        if _localname(elem.tag) == "shortDescription":
+            text = _xml_safe((elem.text or "").strip())
+            if text:
+                return re.split(r"[\uff0c,\u3001;\uff1b]", text, 1)[0].strip()
+    return ""
 
 
 def decode_epg(data: bytes):
@@ -418,27 +477,145 @@ def decode_epg(data: bytes):
     try:
         stripped = data.lstrip()
         if stripped.startswith(b"<"):
-            root = ElementTree.fromstring(stripped)
-            services, programmes = _collect_from_xml(root)
+            # Some broadcasters emit service IDs as raw bytes that are not
+            # valid UTF-8.  Sanitise before parsing so one bad byte does not
+            # discard the whole serviceInformation (and its logo references).
+            text = _xml_safe(stripped.decode("utf-8", errors="replace"))
+            root = ElementTree.fromstring(text.encode("utf-8"))
+            services, programmes, logos = _collect_from_xml(root)
             return {
                 "services": services,
                 "programmes": programmes,
-                "xml": stripped.decode("utf-8", errors="replace"),
+                "logos": logos,
+                "station_name": service_fullname_from_xml(root),
+                "xml": text,
             }
         rtag, rval, _ = _parse_tlv(data, 0)
-        if rtag != 2:  # tag 2 == <epg>
+        # tag 2 == <epg> (EHB schedule), tag 3 == <serviceInformation>
+        # (EIB service information, used e.g. by CNR_1 6030 kHz).
+        if rtag not in (2, 3):
             return None
-        node = _decode_element(rval, 2, [b""] * 20, 0, 0)
+        node = _decode_element(rval, rtag, [b""] * 20, 0, 0)
+        if node is None:
+            return None
         root = ElementTree.fromstring(_node_to_xml(node))
-        services, programmes = _collect_from_xml(root)
+        services, programmes, logos = _collect_from_xml(root)
         return {
             "services": services,
             "programmes": programmes,
+            "logos": logos,
+            "station_name": service_fullname_from_xml(root),
             "xml": _node_to_xml(node),
         }
     except (ValueError, ElementTree.ParseError, IndexError, KeyError) as exc:
         logger.warning("unable to decode DRM EPG object: %s", exc)
         return None
+
+
+def logo_size_from_name(text: str):
+    """Extract a (width, height) pair from a file name or URL, if present."""
+    m = _LOGO_SIZE_RE.search(text or "")
+    if not m:
+        return None
+    try:
+        return int(m.group(1)), int(m.group(2))
+    except ValueError:
+        return None
+
+
+def _logo_basename(url: str) -> str:
+    url = (url or "").strip().split("#", 1)[0].split("?", 1)[0].replace("\\", "/")
+    if url.lower().startswith("cid:"):
+        url = url[4:]
+    return posixpath.basename(url).lower()
+
+
+def epg_logo_references(epg: dict):
+    """Return external logo references of a decoded EPG object, best first.
+
+    ETSI TS 102 818 normally delivers logos by URL reference.  DRM
+    broadcasters such as CNR_1 put the <multimedia> element in the
+    serviceInformation / ensemble / service mediaDescription, and the image
+    bytes arrive later through the MOT Broadcast Website application.  Keep
+    the reference (file name, type, size) so the MOT object can be matched.
+    """
+    if not isinstance(epg, dict):
+        return []
+    refs = []
+    seen = set()
+    for mm in epg.get("logos", []):
+        url = (mm.get("url") or "").strip()
+        if not url or url.lower().startswith("data:"):
+            continue
+        name = _logo_basename(url)
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        try:
+            width = int(mm.get("width") or 0)
+        except (TypeError, ValueError):
+            width = 0
+        try:
+            height = int(mm.get("height") or 0)
+        except (TypeError, ValueError):
+            height = 0
+        size = (width, height) if width and height else logo_size_from_name(name)
+        typ = (mm.get("type") or "").lower()
+        score = 0
+        if "logo" in typ or "logo" in name:
+            score += 100
+        if size == (320, 240):
+            score += 60
+        elif size and size[0] >= 112 and size[1] >= 32:
+            score += 20
+        if size:
+            score += min(size[0] * size[1] // 10000, 20)
+        refs.append({
+            "url": url,
+            "name": name,
+            "type": typ,
+            "width": size[0] if size else 0,
+            "height": size[1] if size else 0,
+            "serviceId": mm.get("serviceId", ""),
+            "score": score,
+        })
+    refs.sort(key=lambda r: -r["score"])
+    return refs
+
+
+def match_logo_name(name: str, references):
+    """Return (score, reference) for a MOT object name; score 0 = no match."""
+    cand = _logo_basename(name)
+    if not cand:
+        return 0, None
+    csize = logo_size_from_name(cand)
+    best = (0, None)
+    for rank, ref in enumerate(references or []):
+        rname = ref.get("name") or ""
+        rsize = (ref.get("width"), ref.get("height"))
+        if not all(rsize):
+            rsize = logo_size_from_name(rname)
+        same_name = cand == rname or cand.endswith(rname) or rname.endswith(cand)
+        # Explicit sizes in the EPG are authoritative: a 32x32 object must not
+        # be used to satisfy a 320x240 reference.
+        if csize and rsize and csize != rsize and not same_name:
+            continue
+        if cand == rname:
+            score = 1000
+        elif cand.endswith(rname) or rname.endswith(cand):
+            score = 900
+        elif csize and rsize and csize == rsize and ("logo" in cand or "logo" in rname):
+            score = 800
+        elif csize and rsize and csize == rsize:
+            score = 700
+        elif "logo" in cand and "logo" in rname:
+            score = 400
+        else:
+            continue
+        score += ref.get("score", 0) - rank
+        if score > best[0]:
+            best = (score, ref)
+    return best
 
 
 def detect_image_mime(data: bytes, mime_hint: str = ""):
@@ -456,4 +633,53 @@ def detect_image_mime(data: bytes, mime_hint: str = ""):
     hint = (mime_hint or "").split(";")[0].strip().lower()
     if hint in ALLOWED_IMAGE_MIMES:
         return hint
+    return None
+
+
+def extract_logo_from_epg(epg: dict, max_bytes: int = 512 * 1024):
+    """Extract a station logo embedded in a decoded EPG object, if any.
+
+    ETSI TS 102 818 normally references logos by URL, delivered as separate
+    MOT objects (see ``epg_logo_references``). Some broadcasters embed a data
+    URI or base64 image directly in the multimedia url attribute; recover it
+    here so the logo can be shown above the service list as well.  Multimedia
+    elements at service / ensemble level are checked too, not only the ones
+    inside <programme>.
+    """
+    if not isinstance(epg, dict):
+        return None
+    multimedia = list(epg.get("logos", []))
+    for prog in epg.get("programmes", []):
+        multimedia.extend(prog.get("multimedia", []))
+    for mm in multimedia:
+        url = (mm.get("url") or "").strip()
+        mime = (mm.get("mime") or "").split(";")[0].strip().lower()
+        if not url:
+            continue
+        data = None
+        if url.lower().startswith("data:"):
+            header, sep, payload = url.partition(",")
+            if not sep:
+                continue
+            if not mime and ";" in header:
+                mime = header[5:].split(";")[0].strip().lower()
+            if ";base64" in header.lower():
+                try:
+                    data = base64.b64decode(payload, validate=True)
+                except (binascii.Error, ValueError):
+                    continue
+        elif mime.startswith("image/"):
+            try:
+                data = base64.b64decode(url, validate=True)
+            except (binascii.Error, ValueError):
+                continue
+        if not data or len(data) > max_bytes:
+            continue
+        # Require a real image signature, not just a MIME hint.
+        detected = detect_image_mime(data, "")
+        if detected:
+            return {
+                "mime": detected,
+                "data": base64.b64encode(data).decode("ascii"),
+            }
     return None
