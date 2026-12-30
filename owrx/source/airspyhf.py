@@ -10,6 +10,7 @@ class AirspyhfSource(SoapyConnectorSource):
     def postStart(self):
         super().postStart()
         rate = self.sdrProps["samp_rate"]
+        # Making sure sample rate change actually happens
         self.sendControlMessage({"samp_rate": 456000 if rate != 456000 else 768000})
         self.sendControlMessage({"samp_rate": rate})
 
