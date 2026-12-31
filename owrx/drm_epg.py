@@ -466,6 +466,23 @@ def service_fullname_from_xml(root) -> str:
     return ""
 
 
+def service_name_from_xml(root) -> str:
+    """Return the short service name carried by the EIB (e.g. "中国之声").
+
+    CNR_1 puts the full name ("中央人民广播电台第一套节目") in the
+    <service id="..."> attribute and the short on-air name in
+    <service><shortName>, which is what the listener recognises.  An EHB
+    schedule has no <service> element and yields an empty string.
+    """
+    for elem in root.iter():
+        if _localname(elem.tag) != "service":
+            continue
+        name = _xml_safe(_text_of(elem, ("shortName", "mediumName", "longName"))).strip()
+        if name:
+            return name
+    return ""
+
+
 def decode_epg(data: bytes):
     """Decode a DRM EPG MOT object (binary TLV or plain XML).
 
@@ -488,6 +505,7 @@ def decode_epg(data: bytes):
                 "programmes": programmes,
                 "logos": logos,
                 "station_name": service_fullname_from_xml(root),
+                "service_name": service_name_from_xml(root),
                 "xml": text,
             }
         rtag, rval, _ = _parse_tlv(data, 0)
@@ -505,6 +523,7 @@ def decode_epg(data: bytes):
             "programmes": programmes,
             "logos": logos,
             "station_name": service_fullname_from_xml(root),
+            "service_name": service_name_from_xml(root),
             "xml": _node_to_xml(node),
         }
     except (ValueError, ElementTree.ParseError, IndexError, KeyError) as exc:

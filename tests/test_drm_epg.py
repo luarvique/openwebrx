@@ -394,7 +394,8 @@ def test_cnr1_service_fullname():
         epg = decode_epg(_fixture(name))
         assert epg is not None, name
         assert epg["station_name"] == "\u4e2d\u592e\u4eba\u6c11\u5e7f\u64ad\u7535\u53f0\u7b2c\u4e00\u5957\u8282\u76ee", (name, epg["station_name"])
-    print("OK: CNR_1 full service name from EIB")
+        assert epg["service_name"] == "\u4e2d\u56fd\u4e4b\u58f0", (name, epg["service_name"])
+    print("OK: CNR_1 full service name + short name from EIB")
 
 
 def test_station_name_forwarded_to_panel():
@@ -408,7 +409,9 @@ def test_station_name_forwarded_to_panel():
     full = "\u4e2d\u592e\u4eba\u6c11\u5e7f\u64ad\u7535\u53f0\u7b2c\u4e00\u5957\u8282\u76ee"
     msgs = [m for m in d.metaWriter.messages if m.get("drm_media") == "epg"]
     assert msgs and msgs[-1]["station_name"] == full
+    assert msgs[-1]["service_name"] == "\u4e2d\u56fd\u4e4b\u58f0"
     assert d.getMedia()["epg"]["station_name"] == full
+    assert d.getMedia()["epg"]["service_name"] == "\u4e2d\u56fd\u4e4b\u58f0"
     # An EHB programme schedule must not replace the name with a programme
     # description, and status must keep carrying the EIB name.
     ehb = (b'<?xml version="1.0"?><epg><schedule><programme>'
@@ -416,15 +419,18 @@ def test_station_name_forwarded_to_panel():
            b'<mediaDescription><shortDescription>\xe6\x96\xb0\xe9\x97\xbb\xe5\x92\x8c\xe6\x8a\xa5\xe7\xba\xb8\xe6\x91\x98\xe8\xa6\x81</shortDescription>'
            b'</mediaDescription></programme></schedule></epg>')
     assert decode_epg(ehb)["station_name"] == ""
+    assert decode_epg(ehb)["service_name"] == ""
     d._onMediaContent({"program_guide": {
         "data": base64.b64encode(ehb).decode(),
         "name": "w20261221tf0c000.EHB", "timestamp": 104,
     }})
     msgs = [m for m in d.metaWriter.messages if m.get("drm_media") == "epg"]
     assert msgs[-1]["station_name"] == full
+    assert msgs[-1]["service_name"] == "\u4e2d\u56fd\u4e4b\u58f0"
     status = {"media": {"program_guide": False, "slideshow": False}}
     d._onDrmStatus(status)
     assert status["station_name"] == full
+    assert status["service_name"] == "\u4e2d\u56fd\u4e4b\u58f0"
     assert status["media"]["program_guide"] is True
     print("OK: full service name forwarded to the panel")
 
@@ -481,6 +487,7 @@ def test_ehb_before_eib_emits_epg():
     assert msg["drm_media"] == "epg"
     assert msg["name"] == "w20261221tf0c000.EHB"
     assert msg["station_name"] == ""
+    assert msg["service_name"] == ""
     assert len(msg["epg"]["programmes"]) == 1
     p = msg["epg"]["programmes"][0]
     assert p["title"] == "新闻和报纸摘要"
@@ -493,6 +500,7 @@ def test_ehb_before_eib_emits_epg():
     status = d.metaWriter.messages[-1]
     assert status["media"]["program_guide"] is True
     assert "station_name" not in status
+    assert "service_name" not in status
     # An EIB with the full service name arriving later fills it in.
     eib = _fixture("f0c000w20261221.EIB")
     d._onMediaContent({"program_guide": {
@@ -500,6 +508,7 @@ def test_ehb_before_eib_emits_epg():
         "name": "f0c000w20261221.EIB", "timestamp": 120,
     }})
     assert d.media["epg"]["station_name"] == "中央人民广播电台第一套节目"
+    assert d.media["epg"]["service_name"] == "中国之声"
     assert d.media["epg"]["epg"]["programmes"] == []
     print("OK: EHB before EIB publishes Now/Next schedule")
 

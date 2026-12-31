@@ -49,7 +49,7 @@ function status(extra) {
 let r = status();
 console.log('EEP:', JSON.stringify(r));
 if (r['prot-a'] !== 0 || r['prot-b'] !== 1) throw new Error('EEP must light B only');
-if (r.guide !== 0) throw new Error('guide should be off when no EPG is signalled');
+if (r.epg !== 0) throw new Error('EPG should be off when no EPG is signalled');
 
 // 2) UEP => both parts are really used
 r = status({service_list:[{id:'F0C000', label:'CNR_1', is_audio:true,
@@ -57,10 +57,10 @@ r = status({service_list:[{id:'F0C000', label:'CNR_1', is_audio:true,
 console.log('UEP:', JSON.stringify(r));
 if (r['prot-a'] !== 1 || r['prot-b'] !== 1) throw new Error('UEP must light A and B');
 
-// 3) Guide lights from EPG signalling alone (no MOT EPG object needed)
+// 3) EPG lights from EPG signalling alone (no MOT EPG object needed)
 r = status({media: {program_guide:true, journaline:true, slideshow:false}});
 console.log('EPG-SIGNALLED:', JSON.stringify(r));
-if (r.guide !== 1) throw new Error('guide must light from media.program_guide');
+if (r.epg !== 1) throw new Error('EPG must light from media.program_guide');
 if (r.slideshow !== 0) throw new Error('slideshow must stay off');
 if (r.journaline !== 1) throw new Error('journaline must stay on');
 
@@ -107,5 +107,39 @@ p.update({ mode: 'DRM', tune_frequency: 6000000,
                            protection_mode:'EEP'}] });
 if (captured[captured.length - 1].includes('- Now：'))
   throw new Error('retune kept Now/Next');
+
+// 8) Indicator bar: Audio, EPG, Journaline, Slideshow, Data
+const order = ['drm-audio', 'drm-epg', 'drm-journaline', 'drm-slideshow', 'drm-data']
+  .map(c => code.indexOf(c));
+if (order.some(i => i < 0) || !(order[0] < order[1] && order[1] < order[2] && order[2] < order[3] && order[3] < order[4]))
+  throw new Error('indicator order must be Audio, EPG, Journaline, Slideshow, Data');
+if (!code.includes('>EPG</span>') || code.includes('>Guide<'))
+  throw new Error('GUIDE indicator must be labelled EPG');
+
+// 9) Short service name after the ID, full service name on the next line
+r = status({service_list:[{id:'F0C000', label:'CNR_1', is_audio:true, audio_coding:3,
+                           protection_mode:'EEP', text:'13825kHz 09:00-15:00 中国之声华东'}],
+            station_name: '中央人民广播电台第一套节目', service_name: '中国之声'});
+html = captured[captured.length - 1];
+console.log('NAME LAYOUT HTML:', html);
+if (!html.includes('中国之声'))
+  throw new Error('short service name missing from panel');
+if (!html.includes('<b>CNR_1</b> (ID: 0xF0C000) <span class="drm-service-name">中国之声</span></div>' +
+                   '<div class="drm-station-name">中央人民广播电台第一套节目</div>'))
+  throw new Error('short name must follow the ID and full name must be on the next line');
+const iFull = html.indexOf('drm-station-name');
+const iText2 = html.indexOf('13825kHz 09:00-15:00');
+if (!(iFull >= 0 && iFull < iText2))
+  throw new Error('full service name must sit above the service text line');
+
+// 10) Retune clears both service names
+p.update({ mode: 'DRM', tune_frequency: 6000000,
+           status: {io:1, time:1, frame:1, fac:1, sdc:1, msc:1},
+           signal: {if_level_db: -30, snr_db: 18},
+           service_list: [{id:'F0C000', label:'CNR_1', is_audio:true, audio_coding:3,
+                           protection_mode:'EEP'}] });
+html = captured[captured.length - 1];
+if (html.includes('drm-service-name') || html.includes('drm-station-name'))
+  throw new Error('retune kept service names');
 
 console.log('PANEL INDICATOR CHECK OK');

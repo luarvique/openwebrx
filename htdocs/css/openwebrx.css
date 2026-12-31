@@ -2173,10 +2173,16 @@ img.openwebrx-mirror-img
 	color: #fff;
 }
 
-.drm-station-name {
+.drm-service-name {
 	color: #fff;
 	font-weight: 600;
 	margin-left: 6px;
+}
+
+.drm-station-name {
+	display: block;
+	color: #fff;
+	font-weight: 600;
 }
 
 .drm-station-logo {

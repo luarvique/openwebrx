@@ -35,6 +35,7 @@ class Drm(BaseDemodulatorChain, FixedIfSampleRateChain, FixedAudioRateChain, HdS
         self.logoRefs = []
         self.logoEmbedded = None
         self.stationName = ""
+        self.serviceName = ""
 
         # Only Dream 2.2 has --status-socket option
         if FeatureDetector().is_available("dream-2-2"):
@@ -75,6 +76,7 @@ class Drm(BaseDemodulatorChain, FixedIfSampleRateChain, FixedAudioRateChain, HdS
             self.logoRefs = []
             self.logoEmbedded = None
             self.stationName = ""
+            self.serviceName = ""
 
     def getMedia(self):
         """Return the latest decoded EPG / station logo metadata."""
@@ -124,6 +126,12 @@ class Drm(BaseDemodulatorChain, FixedIfSampleRateChain, FixedAudioRateChain, HdS
                                 self.media["epg"].get("station_name", ""))
                 if station_name:
                     status["station_name"] = station_name
+                # Short service name from the EIB <service><shortName>
+                # (e.g. "中国之声"), shown after the service ID.
+                service_name = (getattr(self, "serviceName", "") or
+                                self.media["epg"].get("service_name", ""))
+                if service_name:
+                    status["service_name"] = service_name
             # A station logo is NOT a MOT Slideshow application: it is
             # carried in the EPG / Broadcast Website carousel, so it must
             # never light the Slideshow indicator. The flag is left exactly
@@ -160,6 +168,8 @@ class Drm(BaseDemodulatorChain, FixedIfSampleRateChain, FixedAudioRateChain, HdS
             self.logoEmbedded = None
         if not hasattr(self, "stationName"):
             self.stationName = ""
+        if not hasattr(self, "serviceName"):
+            self.serviceName = ""
 
     def _onMediaContent(self, media_content: dict) -> None:
         """Decode Dream MOT media objects (EPG XML / station logo)."""
@@ -170,8 +180,9 @@ class Drm(BaseDemodulatorChain, FixedIfSampleRateChain, FixedAudioRateChain, HdS
         if "program_guide" in media_content:
             obj = media_content["program_guide"]
             epg = self._decodeEpgObject(obj)
-            # Guide represents EPG presence; light it as soon as the MOT EPG
-            # object is received, even when its body format is not decodable.
+            # The EPG indicator represents EPG presence; light it as soon as
+            # the MOT EPG object is received, even when its body format is not
+            # decodable.
             if epg is not None or (isinstance(obj, dict) and obj.get("data")):
                 name = epg.get("station_name", "") if epg else ""
                 if name:
@@ -180,6 +191,13 @@ class Drm(BaseDemodulatorChain, FixedIfSampleRateChain, FixedAudioRateChain, HdS
                     # EHB schedule has no service information; keep showing
                     # the full name decoded from the earlier EIB.
                     name = getattr(self, "stationName", "")
+                short = epg.get("service_name", "") if epg else ""
+                if short:
+                    self.serviceName = short
+                else:
+                    # EHB schedule carries no <service><shortName>; keep the
+                    # short name decoded from the earlier EIB.
+                    short = getattr(self, "serviceName", "")
                 message = {
                     "mode": "DRM",
                     "drm_media": "epg",
@@ -188,6 +206,7 @@ class Drm(BaseDemodulatorChain, FixedIfSampleRateChain, FixedAudioRateChain, HdS
                     "name": obj.get("name", ""),
                     "epg": epg,
                     "station_name": name,
+                    "service_name": short,
                 }
                 self.media["epg"] = message
                 self._writeMeta(message)

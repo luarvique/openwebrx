@@ -773,10 +773,10 @@ function DrmMetaPanel(el) {
             '</div>' +
             '<div class="drm-separator">' +
                 '<span class="drm-audio drm-indicator">Audio</span>' +
-                '<span class="drm-data drm-indicator">Data</span>' +
-                '<span class="drm-indicator drm-guide">Guide</span>' +
+                '<span class="drm-epg drm-indicator">EPG</span>' +
                 '<span class="drm-indicator drm-journaline">Journaline</span>' +
                 '<span class="drm-indicator drm-slideshow">Slideshow</span>' +
+                '<span class="drm-data drm-indicator">Data</span>' +
             '</div>' +
             '<div class="drm-line drm-station-logo" style="display:none;"></div>' +
             '<div class="drm-line drm-programs"></div>' +
@@ -788,6 +788,7 @@ function DrmMetaPanel(el) {
     this.epg = null;
     this.logo = null;
     this.stationName = null;
+    this.serviceName = null;
 };
 
 DrmMetaPanel.prototype = new MetaPanel();
@@ -811,8 +812,15 @@ DrmMetaPanel.prototype.update = function(data) {
         this.programmes = null;
         this.logo = null;
         this.stationName = null;
+        this.serviceName = null;
         $(this.el).find('.drm-station-logo').empty().hide();
-        this.setIndicator('guide', 0);
+        this.setIndicator('epg', 0);
+    }
+
+    // Short service name decoded from the EIB <service><shortName> (e.g.
+    // "中国之声"), shown inline after the service ID.
+    if (typeof data.service_name === 'string' && data.service_name) {
+        this.serviceName = data.service_name;
     }
 
     // Full service name decoded from the EIB (e.g. "中央人民广播电台第一套节目").
@@ -822,7 +830,8 @@ DrmMetaPanel.prototype.update = function(data) {
     }
 
     // MOT media messages are emitted separately from the periodic status.
-    // Guide represents the EPG content: lighting it is the only EPG UI.
+    // The EPG indicator represents the EPG content: lighting it is the only
+    // EPG UI.
     if (data.drm_media === 'epg') {
         this.epg = data;
         // EIB (service information) and EHB (programme schedule) are
@@ -832,20 +841,26 @@ DrmMetaPanel.prototype.update = function(data) {
         if (data.epg && data.epg.programmes && data.epg.programmes.length) {
             this.programmes = data.epg.programmes;
         }
+        // Older servers do not forward service_name; the EIB services list
+        // already carries the short service name ("中国之声").
+        if (data.epg && data.epg.services && data.epg.services.length &&
+                data.epg.services[0].name) {
+            this.serviceName = data.epg.services[0].name;
+        }
     } else if (data.drm_media === 'logo') {
         this.logo = data;
         this._renderLogo();
     }
 
-    // Guide is also lit from decoded MOT EPG content (older Dream builds only
+    // EPG is also lit from decoded MOT EPG content (older Dream builds only
     // set media.program_guide for DAB_AT_EPG (7) signalling, fixed upstream in
     // wwek/dream#9). Slideshow is only lit from the signalled media flag: a
     // station logo is an EPG / Broadcast Website picture, not a slideshow.
     if (data.media || data.drm_media) {
-        var hasGuide = !!(data.media && data.media.program_guide) ||
+        var hasEpg = !!(data.media && data.media.program_guide) ||
             data.drm_media === 'epg' || !!this.epg;
         var hasSlideshow = !!(data.media && data.media.slideshow);
-        this.setIndicator('guide', hasGuide ? 1 : 0);
+        this.setIndicator('epg', hasEpg ? 1 : 0);
         if (data.media) this.setIndicator('journaline', data.media.journaline ? 1 : 0);
         this.setIndicator('slideshow', hasSlideshow ? 1 : 0);
     }
@@ -918,11 +933,14 @@ DrmMetaPanel.prototype.update = function(data) {
                      : entry.is_audio? entry.audio_mode
                      : 'Data';
 
+            var shortName = this.serviceName ?
+                ' <span class="drm-service-name">' + _escapeHtml(this.serviceName) + '</span>' : '';
             var station = this.stationName ?
-                ' <span class="drm-station-name">' + _escapeHtml(this.stationName) + '</span>' : '';
+                '<div class="drm-station-name">' + _escapeHtml(this.stationName) + '</div>' : '';
             programs +=
                 '<div class="drm-program">' +
-                    '<div style="color:yellow;"><b>' + entry.label + '</b> (ID: ' + id + ')' + station + '</div>';
+                    '<div style="color:yellow;"><b>' + entry.label + '</b> (ID: ' + id + ')' + shortName + '</div>' +
+                    station;
 
             if (entry.text) {
                 programs += '<div style="color:cyan;" class="drm-label">' + entry.text + '</div>';
