@@ -664,20 +664,21 @@ class FeatureDetector(object):
         """
         # Will be looking for the --status-socket option
         dream_status_regex = re.compile(".*--status-socket.*")
-        # Look through the --help output
+        # Look through the --help output. Read it to completion instead of
+        # polling: "dream --help" can exit before poll() is observed, which
+        # made this check return False at random and disabled the DRM status
+        # socket (all DRM panel indicators dark) for the 2h feature cache.
         try:
-            process = subprocess.Popen(["dream", "--help"], stderr=subprocess.PIPE)
-            while process.poll() is None:
-                line = process.stderr.readline()
-                if line is None:
-                    # Output ended, old Dream
-                    return False
-                else:
-                    matches = dream_status_regex.match(line.decode())
-                    if matches is not None:
-                        # --status-socket option supported, new Dream!
-                        return True
-        except Exception as e:
+            process = subprocess.Popen(
+                ["dream", "--help"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
+            _, err = process.communicate(timeout=10)
+            for line in err.decode(errors="replace").splitlines():
+                if dream_status_regex.match(line) is not None:
+                    # --status-socket option supported, new Dream!
+                    return True
+        except Exception:
             # Something bad happens, probably no Dream
             return False
         # Process ended, old Dream

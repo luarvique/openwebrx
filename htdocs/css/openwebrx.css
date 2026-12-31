@@ -2173,6 +2173,34 @@ img.openwebrx-mirror-img
 	color: #fff;
 }
 
+.drm-service-name {
+	color: #fff;
+	font-weight: 600;
+	margin-left: 6px;
+}
+
+.drm-station-name {
+	display: block;
+	color: #fff;
+	font-weight: 600;
+}
+
+.drm-station-logo {
+	text-align: left;
+	padding-top: 5px;
+	padding-bottom: 5px;
+}
+
+.drm-station-logo img {
+	display: inline-block;
+	/* Native pixel size for every MOT picture (32x32, 128x128, 320x240 ...);
+	   max-* only caps oversized images, small ones are never stretched. */
+	max-width: 320px;
+	max-height: 240px;
+	width: auto;
+	height: auto;
+}
+
 @keyframes openwebrx-record-animation {
     0% { background: #ff0000; color: white; }
    50% { background: #800000; color: white; }

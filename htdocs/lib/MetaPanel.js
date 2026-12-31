@@ -773,22 +773,99 @@ function DrmMetaPanel(el) {
             '</div>' +
             '<div class="drm-separator">' +
                 '<span class="drm-audio drm-indicator">Audio</span>' +
-                '<span class="drm-data drm-indicator">Data</span>' +
-                '<span class="drm-indicator drm-guide">Guide</span>' +
+                '<span class="drm-epg drm-indicator">EPG</span>' +
                 '<span class="drm-indicator drm-journaline">Journaline</span>' +
                 '<span class="drm-indicator drm-slideshow">Slideshow</span>' +
+                '<span class="drm-data drm-indicator">Data</span>' +
             '</div>' +
+            '<div class="drm-line drm-station-logo" style="display:none;"></div>' +
             '<div class="drm-line drm-programs"></div>' +
         '</div>'
     );
 
     $(this.el).append($container);
+
+    this.epg = null;
+    this.logo = null;
+    this.stationName = null;
+    this.serviceName = null;
 };
 
 DrmMetaPanel.prototype = new MetaPanel();
 
+// Escape signal-originated text before inserting it into the panel DOM.
+function _escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+
 DrmMetaPanel.prototype.update = function(data) {
     if (!this.isSupported(data)) return;
+
+    // Clear cached media when the tuned station changes. Note that Dream's
+    // periodic status uses "frequency" for an object of offsets, so media
+    // messages carry the dial frequency in "tune_frequency" instead.
+    if (typeof data.tune_frequency === 'number' && data.tune_frequency != this.frequency) {
+        this.frequency = data.tune_frequency;
+        this.epg = null;
+        this.programmes = null;
+        this.logo = null;
+        this.stationName = null;
+        this.serviceName = null;
+        $(this.el).find('.drm-station-logo').empty().hide();
+        this.setIndicator('epg', 0);
+    }
+
+    // Short service name decoded from the EIB <service><shortName> (e.g.
+    // "中国之声"), shown inline after the service ID.
+    if (typeof data.service_name === 'string' && data.service_name) {
+        this.serviceName = data.service_name;
+    }
+
+    // Full service name decoded from the EIB (e.g. "中央人民广播电台第一套节目").
+    // It arrives with the EPG metadata and is repeated in periodic status.
+    if (typeof data.station_name === 'string' && data.station_name) {
+        this.stationName = data.station_name;
+    }
+
+    // MOT media messages are emitted separately from the periodic status.
+    // The EPG indicator represents the EPG content: lighting it is the only
+    // EPG UI.
+    if (data.drm_media === 'epg') {
+        this.epg = data;
+        // EIB (service information) and EHB (programme schedule) are
+        // separate MOT objects that replace each other in this stream;
+        // keep the last non-empty schedule so Now/Next does not vanish
+        // when the next EIB message arrives.
+        if (data.epg && data.epg.programmes && data.epg.programmes.length) {
+            this.programmes = data.epg.programmes;
+        }
+        // Older servers do not forward service_name; the EIB services list
+        // already carries the short service name ("中国之声").
+        if (data.epg && data.epg.services && data.epg.services.length &&
+                data.epg.services[0].name) {
+            this.serviceName = data.epg.services[0].name;
+        }
+    } else if (data.drm_media === 'logo') {
+        this.logo = data;
+        this._renderLogo();
+    }
+
+    // EPG is also lit from decoded MOT EPG content (older Dream builds only
+    // set media.program_guide for DAB_AT_EPG (7) signalling, fixed upstream in
+    // wwek/dream#9). Slideshow is only lit from the signalled media flag: a
+    // station logo is an EPG / Broadcast Website picture, not a slideshow.
+    if (data.media || data.drm_media) {
+        var hasEpg = !!(data.media && data.media.program_guide) ||
+            data.drm_media === 'epg' || !!this.epg;
+        var hasSlideshow = !!(data.media && data.media.slideshow);
+        this.setIndicator('epg', hasEpg ? 1 : 0);
+        if (data.media) this.setIndicator('journaline', data.media.journaline ? 1 : 0);
+        this.setIndicator('slideshow', hasSlideshow ? 1 : 0);
+    }
+
+    if (!data.status) return;
 
     // Update panel
     this.setIndicator('io', data.status.io);
@@ -798,12 +875,20 @@ DrmMetaPanel.prototype.update = function(data) {
     this.setIndicator('sdc', data.status.sdc);
     this.setIndicator('msc', data.status.msc);
 
-    this.setIndicator('guide', data.media.program_guide);
-    this.setIndicator('journaline', data.media.journaline);
-    this.setIndicator('slideshow', data.media.slideshow);
-
-    this.setIndicator('prot-a', data.coding && data.coding.protection_a > 0? 1:0);
-    this.setIndicator('prot-b', data.coding && data.coding.protection_b > 0? 1:0);
+    // MSCPrLe.iPartA / iPartB are 2-bit protection levels (0..3), not
+    // booleans; -1 means the field is absent. SDC type 0 always carries
+    // both fields, but EEP (Equal Error Protection) uses part B only -
+    // part A is then not a valid protection part at all. Light only the
+    // parts the signal actually uses: EEP -> B, UEP -> A and B.
+    var uep = false;
+    var services = data.service_list || [];
+    for (var si = 0; si < services.length; si++) {
+        if (services[si].protection_mode === 'UEP') uep = true;
+    }
+    this.setIndicator('prot-a', uep && data.coding &&
+        data.coding.protection_a >= 0 ? 1 : 0);
+    this.setIndicator('prot-b', data.coding &&
+        data.coding.protection_b >= 0 ? 1 : 0);
     this.setIndicator('audio', data.services && data.services.audio > 0? 1:0);
     this.setIndicator('data', data.services && data.services.data > 0? 1:0);
 
@@ -848,12 +933,23 @@ DrmMetaPanel.prototype.update = function(data) {
                      : entry.is_audio? entry.audio_mode
                      : 'Data';
 
+            var shortName = this.serviceName ?
+                ' <span class="drm-service-name">' + _escapeHtml(this.serviceName) + '</span>' : '';
+            var station = this.stationName ?
+                '<div class="drm-station-name">' + _escapeHtml(this.stationName) + '</div>' : '';
             programs +=
                 '<div class="drm-program">' +
-                    '<div style="color:yellow;"><b>' + entry.label + '</b> (ID: ' + id + ')</div>';
+                    '<div style="color:yellow;"><b>' + entry.label + '</b> (ID: ' + id + ')' + shortName + '</div>' +
+                    station;
 
             if (entry.text) {
                 programs += '<div style="color:cyan;" class="drm-label">' + entry.text + '</div>';
+            }
+
+            // Now/Next from the EPG programme schedule, directly above
+            // the Type line (once per panel, for the first service).
+            if (j === 0) {
+                programs += this._nowNextHtml();
             }
 
             programs +=
@@ -910,6 +1006,42 @@ DrmMetaPanel.prototype.setText = function(name, text) {
     $(this.el).find('.drm-' + name).text(text);
 };
 
+// Two EPG lines: the programme on air right now and the next one.
+// startTime is an ISO-8601 UTC timestamp from the EHB schedule;
+// hh:mm is rendered in the viewer's local time zone.
+DrmMetaPanel.prototype._nowNextHtml = function() {
+    var items = this.programmes;
+    if (!items || !items.length) return '';
+    var now = Date.now();
+    var cur = null, next = null;
+    for (var i = 0; i < items.length; i++) {
+        var p = items[i];
+        var start = Date.parse(p.startTime);
+        var dur = (p.durationSeconds || 0) * 1000;
+        if (isNaN(start) || dur <= 0) continue;
+        var end = start + dur;
+        if (start <= now && now < end) {
+            if (!cur || start > cur.start) cur = { item: p, start: start, end: end };
+        } else if (start > now) {
+            if (!next || start < next.start) next = { item: p, start: start, end: end };
+        }
+    }
+    var html = '';
+    if (cur) html += this._nowNextRow('Now', cur.item, cur.start, cur.end);
+    if (next) html += this._nowNextRow('Next', next.item, next.start, next.end);
+    return html;
+};
+
+DrmMetaPanel.prototype._nowNextRow = function(label, item, start, end) {
+    function hhmm(ms) {
+        var d = new Date(ms);
+        return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+    }
+    return '<div class="drm-nownext" style="color:lime;">- ' + label +
+        '\uff1a' + hhmm(start) + '-' + hhmm(end) + ' ' +
+        _escapeHtml(item.title || '') + '</div>';
+};
+
 DrmMetaPanel.prototype.setIndicator = function(name, value, text = null) {
     var $el = $(this.el).find('.drm-' + name);
 
@@ -929,6 +1061,21 @@ DrmMetaPanel.prototype.setIndicator = function(name, value, text = null) {
 
     // Set new text, if given
     if (text != null) $el.text(text);
+};
+
+DrmMetaPanel.prototype._renderLogo = function() {
+    var $inline = $(this.el).find('.drm-station-logo');
+    if (!this.logo || !this.logo.data) {
+        $inline.empty().hide();
+        return;
+    }
+
+    var allowed = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    var mime = allowed.indexOf(this.logo.mime) >= 0 ? this.logo.mime : 'image/jpeg';
+    var b64 = String(this.logo.data).replace(/[^A-Za-z0-9+/=]/g, '');
+    var img = '<img src="data:' + mime + ';base64,' + b64 + '" alt="DRM station logo">';
+    // Show the station logo inline above the service list (CNR-1 etc.).
+    $inline.html(img).show();
 };
 
 function TetraMetaPanel(el) {
