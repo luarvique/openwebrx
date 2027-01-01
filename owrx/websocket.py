@@ -200,12 +200,27 @@ class WebSocketConnection(object):
                 pass
 
     def read_loop(self):
-        def protected_read(num):
+        def protected_read(num, frame_start=False):
+            # The socket is non-blocking, so a frame that arrives in several TCP
+            # segments comes back as None or as a short read. Wait for the rest of
+            # it instead of closing the connection. Only a frame that has not
+            # started yet is left for the next select().
             data = self.handler.rfile.read(num)
             if data is None:
-                raise Drained()
-            if len(data) != num:
-                raise IncompleteRead()
+                if frame_start:
+                    raise Drained()
+                data = b""
+            while len(data) < num:
+                (ready, _, _) = select.select([self.handler.rfile], [], [], 10)
+                if not ready:
+                    raise IncompleteRead()
+                more = self.handler.rfile.read(num - len(data))
+                if more is None:
+                    continue
+                if not more:
+                    # connection closed
+                    raise IncompleteRead()
+                data += more
             return data
 
         self.open = True
@@ -216,7 +231,7 @@ class WebSocketConnection(object):
                 self.resetPing()
                 while self.open and available:
                     try:
-                        header = protected_read(2)
+                        header = protected_read(2, frame_start=True)
                         opcode = header[0] & 0x0F
                         length = header[1] & 0x7F
                         mask = (header[1] & 0x80) >> 7
