@@ -229,6 +229,11 @@ class GeneralSettingsController(SettingsFormController):
                     infotext="Minimum dynamic range the waterfall should cover after automatically adjusting "
                     + "waterfall colors",
                 ),
+                CheckboxInput(
+                    "waterfall_window_fft",
+                    "Enable per-user FFT for waterfall zoom",
+                    infotext="Recalculate the FFT for each viewer's visible frequency range when zoomed in.",
+                ),
             ),
             Section(
                 "Compression",
